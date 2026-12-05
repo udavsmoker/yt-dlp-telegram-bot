@@ -3,8 +3,9 @@ const cacheService = require('./cache.service');
 const spotifyAudioService = require('./spotify-audio.service');
 const spotifyService = require('./spotify.service');
 const soundcloudService = require('./soundcloud.service');
+const pinterestService = require('./pinterest.service');
 const logger = require('../utils/logger');
-const { escapeHtml, formatDuration, isTikTokUrl, isYouTubeUrl, isInstagramUrl, isTwitterUrl, formatCount } = require('../utils/helpers');
+const { escapeHtml, formatDuration, isTikTokUrl, isYouTubeUrl, isInstagramUrl, isTwitterUrl, isPinterestUrl, formatCount } = require('../utils/helpers');
 
 class InlineService {
   constructor() {
@@ -128,6 +129,7 @@ class InlineService {
             '• TikTok (1080p Full HD & Photo Slideshows)\n' +
             '• Instagram Reels & Posts\n' +
             '• YouTube & Shorts\n' +
+            '• Pinterest (Videos, GIFs & Pins)\n' +
             '• Twitter / X, Bluesky, Reddit'
           ),
           parse_mode: 'HTML'
@@ -516,6 +518,73 @@ class InlineService {
           inline_keyboard: [
             [
               { text: '⬇️ Download Media', callback_data: `inline_dl:tw_${shortToken}` }
+            ]
+          ]
+        }
+      });
+      return results;
+    }
+
+    // 7. Pinterest resolution (videos, GIFs, images)
+    if (isPinterestUrl(url)) {
+      let title = '📌 Pinterest Media';
+      let description = 'Tap to download directly into this chat';
+      let thumb = 'https://cdn-icons-png.flaticon.com/128/145/145808.png';
+      let resolvedUrl = url;
+
+      try {
+        const pinInfo = await pinterestService.getPinInfo(url, { timeout: 2500 });
+        if (pinInfo) {
+          if (pinInfo.resolvedUrl) {
+            resolvedUrl = pinInfo.resolvedUrl;
+            const resolvedCached = cacheService.get(cacheService.normalizeUrl(resolvedUrl));
+            if (resolvedCached && resolvedCached.file_id) {
+              if (resolvedCached.file_type === 'video') {
+                const cleanAuthor = resolvedCached.author ? resolvedCached.author.replace(/^@/, '') : '';
+                const caption = cleanAuthor ? `👤 <b>@${escapeHtml(cleanAuthor)}</b>` : undefined;
+                results.push({
+                  type: 'video',
+                  id: `cache_vid_${resolvedCached.id}`,
+                  video_file_id: resolvedCached.file_id,
+                  title: resolvedCached.title || 'Cached Video',
+                  description: `⚡ Instant Video • ${resolvedCached.author || 'Ready'}`,
+                  ...(caption ? { caption, parse_mode: 'HTML' } : {}),
+                  reply_markup: { inline_keyboard: [[{ text: '↗️', url: resolvedUrl }]] }
+                });
+                return results;
+              }
+              if (resolvedCached.file_type === 'photo') {
+                results.push({
+                  type: 'photo',
+                  id: `cache_photo_${resolvedCached.id}`,
+                  photo_file_id: resolvedCached.file_id,
+                  title: resolvedCached.title || 'Photo'
+                });
+                return results;
+              }
+            }
+          }
+          if (pinInfo.title && pinInfo.title !== 'Pinterest Post') title = pinInfo.title;
+          if (pinInfo.author) description = `${pinInfo.author} • ${pinInfo.isVideo ? 'Pinterest Video' : 'Pinterest Pin'}`;
+          if (pinInfo.thumbUrl) thumb = pinInfo.thumbUrl;
+        }
+      } catch {}
+
+      const shortToken = this.createShortLink(resolvedUrl);
+      results.push({
+        type: 'article',
+        id: `pin_${shortToken}`,
+        title,
+        description,
+        thumb_url: thumb,
+        input_message_content: {
+          message_text: '⏳ <b>Downloading Pinterest media...</b>',
+          parse_mode: 'HTML'
+        },
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '⬇️ Download Media', callback_data: `inline_dl:pin_${shortToken}` }
             ]
           ]
         }

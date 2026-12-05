@@ -85,6 +85,7 @@ function isValidVideoUrl(url) {
     'reddit.com', 'vimeo.com', 'dailymotion.com', 'twitch.tv',
     'streamable.com', 'soundcloud.com', 'bandcamp.com',
     'bsky.app', 'spotify.com', 'spotify.link',
+    'pin.it',
     // Extra domains loaded from local-domains.json (gitignored)
     ...(localConfig.extraDomains || [])
   ];
@@ -119,6 +120,11 @@ function isValidVideoUrl(url) {
     // youtu.be must have a path (video ID)
     if (hostname === 'youtu.be' && urlObj.pathname.length <= 1) {
       return false;
+    }
+
+    // Pinterest URLs (all country domains/subdomains and pin.it shortlinks)
+    if (isPinterestUrl(url)) {
+      return urlObj.pathname.length > 1;
     }
     
     return supportedDomains.some(domain => 
@@ -235,6 +241,18 @@ function isTwitterUrl(url) {
     const hostname = urlObj.hostname.toLowerCase().replace('www.', '');
     return hostname === 'twitter.com' || hostname === 'x.com' ||
            hostname === 'vxtwitter.com' || hostname === 'fxtwitter.com' || hostname === 'fixupx.com';
+  } catch {
+    return false;
+  }
+}
+
+const PINTEREST_HOST_REGEX = /^(?:[a-z0-9-]+\.)*pinterest\.(?:com|fr|de|ch|jp|cl|ca|it|co\.uk|nz|ru|com\.au|at|pt|co\.kr|es|com\.mx|dk|ph|th|com\.uy|co|nl|info|kr|ie|vn|com\.vn|ec|mx|in|pe|co\.at|hu|co\.in|co\.nz|id|com\.ec|com\.py|tw|be|uk|com\.bo|com\.pe|se)$/;
+
+function isPinterestUrl(url) {
+  try {
+    const urlObj = new URL(url);
+    const hostname = urlObj.hostname.toLowerCase().replace(/^www\./, '');
+    return hostname === 'pin.it' || PINTEREST_HOST_REGEX.test(hostname);
   } catch {
     return false;
   }
@@ -675,6 +693,7 @@ module.exports = {
   isBlueskyUrl,
   isBlueskyPostUrl,
   isTwitterUrl,
+  isPinterestUrl,
   formatFileSize,
   formatDuration,
   renderProgressBar,

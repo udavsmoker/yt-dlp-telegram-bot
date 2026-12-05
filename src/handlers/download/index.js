@@ -13,6 +13,7 @@ const YouTubeStrategy = require('./strategies/youtube.strategy');
 const InstagramStrategy = require('./strategies/instagram.strategy');
 const TikTokStrategy = require('./strategies/tiktok.strategy');
 const BlueskyStrategy = require('./strategies/bluesky.strategy');
+const PinterestStrategy = require('./strategies/pinterest.strategy');
 const SpotifyStrategy = require('./strategies/spotify.strategy');
 const SoundCloudStrategy = require('./strategies/soundcloud.strategy');
 const GenericStrategy = require('./strategies/generic.strategy');
@@ -22,6 +23,7 @@ const youtubeStrategy = new YouTubeStrategy();
 const instagramStrategy = new InstagramStrategy();
 const tiktokStrategy = new TikTokStrategy();
 const blueskyStrategy = new BlueskyStrategy();
+const pinterestStrategy = new PinterestStrategy();
 const spotifyStrategy = new SpotifyStrategy();
 const soundcloudStrategy = new SoundCloudStrategy();
 const genericStrategy = new GenericStrategy();
@@ -31,6 +33,7 @@ const strategies = [
   instagramStrategy,
   tiktokStrategy,
   blueskyStrategy,
+  pinterestStrategy,
   spotifyStrategy,
   soundcloudStrategy,
   genericStrategy

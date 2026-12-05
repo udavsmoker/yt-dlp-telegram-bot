@@ -6,6 +6,7 @@ const YouTubeStrategy = require('../src/handlers/download/strategies/youtube.str
 const InstagramStrategy = require('../src/handlers/download/strategies/instagram.strategy');
 const TikTokStrategy = require('../src/handlers/download/strategies/tiktok.strategy');
 const BlueskyStrategy = require('../src/handlers/download/strategies/bluesky.strategy');
+const PinterestStrategy = require('../src/handlers/download/strategies/pinterest.strategy');
 const SoundCloudStrategy = require('../src/handlers/download/strategies/soundcloud.strategy');
 const GenericStrategy = require('../src/handlers/download/strategies/generic.strategy');
 const { getSenderInfo, buildCaption, truncateTitle, partitionMediaItems, sendMediaToTelegram } = require('../src/handlers/download/common/telegram-sender');
@@ -16,6 +17,7 @@ describe('Download Strategies & Telegram Sender', () => {
     const instagram = new InstagramStrategy();
     const tiktok = new TikTokStrategy();
     const bluesky = new BlueskyStrategy();
+    const pinterest = new PinterestStrategy();
     const soundcloud = new SoundCloudStrategy();
     const generic = new GenericStrategy();
 
@@ -40,6 +42,13 @@ describe('Download Strategies & Telegram Sender', () => {
     it('should correctly match Bluesky URLs', () => {
       assert.equal(bluesky.canHandle('https://bsky.app/profile/user.bsky.social/post/3k123'), true);
       assert.equal(bluesky.canHandle('https://twitter.com/user/status/1'), false);
+    });
+
+    it('should correctly match Pinterest URLs', () => {
+      assert.equal(pinterest.canHandle('https://www.pinterest.com/pin/664281013778109217/'), true);
+      assert.equal(pinterest.canHandle('https://ru.pinterest.com/pin/664281013778109217/'), true);
+      assert.equal(pinterest.canHandle('https://pin.it/abc123XYZ'), true);
+      assert.equal(pinterest.canHandle('https://tiktok.com/@u/video/1'), false);
     });
 
     it('should correctly match SoundCloud URLs', () => {

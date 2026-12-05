@@ -54,6 +54,8 @@ function buildCaption(sender, url, info = {}) {
     info.title === 'Bluesky Post' ||
     info.title === 'Twitter Video' ||
     info.title === 'Twitter Post' ||
+    info.title === 'Pinterest Video' ||
+    info.title === 'Pinterest Post' ||
     /^[a-zA-Z0-9_-]{12,25}$/.test(info.title);
 
   const titleLine = !isDummyTitle

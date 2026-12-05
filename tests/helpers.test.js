@@ -12,6 +12,7 @@ const {
   isBlueskyUrl,
   isBlueskyPostUrl,
   isTwitterUrl,
+  isPinterestUrl,
   renderProgressBar,
   formatFileSize,
   formatDuration,
@@ -48,6 +49,9 @@ describe('Helpers & Utilities', () => {
       assert.equal(isValidVideoUrl('https://instagram.com/reel/xyz/'), true);
       assert.equal(isValidVideoUrl('https://tiktok.com/@user/video/123'), true);
       assert.equal(isValidVideoUrl('https://bsky.app/profile/user/post/123'), true);
+      assert.equal(isValidVideoUrl('https://www.pinterest.com/pin/664281013778109217/'), true);
+      assert.equal(isValidVideoUrl('https://ru.pinterest.com/pin/664281013778109217/'), true);
+      assert.equal(isValidVideoUrl('https://pin.it/abc123XYZ'), true);
     });
 
     it('should reject invalid, malformed, or suspicious URLs', () => {
@@ -56,6 +60,9 @@ describe('Helpers & Utilities', () => {
       assert.equal(isValidVideoUrl(null), false);
       assert.equal(isValidVideoUrl('https://youtube.com/?@evil.com'), false);
       assert.equal(isValidVideoUrl('https://youtu.be/'), false);
+      assert.equal(isValidVideoUrl('https://www.pinterest.com/'), false);
+      assert.equal(isValidVideoUrl('https://pin.it/'), false);
+      assert.equal(isValidVideoUrl('https://evilpinterest.com/pin/123'), false);
     });
   });
 
@@ -99,6 +106,15 @@ describe('Helpers & Utilities', () => {
       assert.equal(isTwitterUrl('https://vxtwitter.com/user/status/12345'), true);
       assert.equal(isTwitterUrl('https://fixupx.com/user/status/12345'), true);
       assert.equal(isTwitterUrl('https://youtube.com/watch?v=123'), false);
+    });
+
+    it('should detect Pinterest URLs across domains and pin.it shortlinks', () => {
+      assert.equal(isPinterestUrl('https://www.pinterest.com/pin/664281013778109217/'), true);
+      assert.equal(isPinterestUrl('https://ru.pinterest.com/pin/664281013778109217/'), true);
+      assert.equal(isPinterestUrl('https://www.pinterest.co.uk/pin/123456/'), true);
+      assert.equal(isPinterestUrl('https://pin.it/abc123XYZ'), true);
+      assert.equal(isPinterestUrl('https://evilpinterest.com/pin/123456/'), false);
+      assert.equal(isPinterestUrl('https://instagram.com/p/123456/'), false);
     });
   });
 

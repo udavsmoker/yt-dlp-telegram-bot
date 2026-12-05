@@ -10,6 +10,7 @@ const logger = require('../utils/logger');
 const tiktokService = require('./tiktok.service');
 const instagramService = require('./instagram.service');
 const blueskyService = require('./bluesky.service');
+const pinterestService = require('./pinterest.service');
 
 // Load extra patterns from local config (gitignored)
 let localConfig = { extraDomains: [], hlsPatterns: [], problematicPatterns: [] };
@@ -616,6 +617,7 @@ class VideoService {
       if (hostname.includes('reddit.com')) return 'Reddit';
       if (hostname.includes('twitch.tv')) return 'Twitch';
       if (hostname.includes('bsky.app')) return 'Bluesky';
+      if (hostname.includes('pinterest.') || hostname === 'pin.it') return 'Pinterest';
       
       const parts = hostname.split('.');
       const domain = parts[parts.length - 2] || parts[0];
@@ -657,6 +659,18 @@ class VideoService {
       options = {};
     }
     return await blueskyService.downloadBlueskyPost(url, options, onProgress);
+  }
+
+  /**
+   * Download Pinterest pin (video, story pin, GIF, image, or carousel)
+   * Delegates to pinterestService for the actual download
+   */
+  async downloadPinterestPost(url, options = {}, onProgress = null) {
+    if (typeof options === 'function') {
+      onProgress = options;
+      options = {};
+    }
+    return await pinterestService.downloadPinterestPost(url, options, onProgress);
   }
 }
 

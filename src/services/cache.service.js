@@ -182,6 +182,21 @@ class CacheService {
         parsed.searchParams.delete('in');
       }
 
+      if (hostname === 'pin.it') {
+        return `https://pin.it${pathname}`;
+      }
+
+      if (/^(?:[a-z0-9-]+\.)*pinterest\./.test(hostname)) {
+        const pinMatch = pathname.match(/^\/pin\/(?:[^/]+--)?(\d+)/);
+        if (pinMatch) {
+          return `https://pinterest.com/pin/${pinMatch[1]}`;
+        }
+        const alphaPinMatch = pathname.match(/^\/pin\/([a-zA-Z0-9_-]+)/);
+        if (alphaPinMatch) {
+          return `https://pinterest.com/pin/${alphaPinMatch[1]}`;
+        }
+      }
+
       // Generic cleanup: strip known tracking and telemetry parameters
       const trackingParams = [
         'si', 'obrf', 'feature', 'igsh', 'fbclid', 'gclid', 'ref', 'ref_src',

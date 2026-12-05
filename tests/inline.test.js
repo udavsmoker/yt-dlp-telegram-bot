@@ -98,6 +98,15 @@ describe('Inline Mode Service & Handlers', () => {
       assert.equal(inlineService.getShortLink(token), twitterUrl);
     });
 
+    it('should resolve Pinterest URL with auto-download article card', async () => {
+      const pinterestUrl = 'https://www.pinterest.com/pin/664281013778109217/';
+      const results = await inlineService.handleQuery(pinterestUrl, 'test_bot');
+      assert.ok(results.length >= 1);
+      assert.equal(results[0].type, 'article');
+      assert.ok(results[0].id.startsWith('pin_'));
+      assert.ok(results[0].reply_markup.inline_keyboard[0][0].callback_data.startsWith('inline_dl:pin_'));
+    });
+
     it('should resolve Spotify track URL with 320 kbps MP3 article card', async () => {
       const spotifyUrl = 'https://open.spotify.com/intl-ru/track/3n3Ppam7vgaVa1iaRUc9Lp';
       const results = await inlineService.handleQuery(spotifyUrl, 'test_bot');

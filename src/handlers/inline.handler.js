@@ -7,7 +7,7 @@ const videoService = require('../services/video.service');
 const cacheService = require('../services/cache.service');
 const config = require('../config');
 const logger = require('../utils/logger');
-const { getFileForTelegram, getAudioFileForTelegram, cleanupFile, escapeHtml, getUserInfo, formatCount } = require('../utils/helpers');
+const { getFileForTelegram, getAudioFileForTelegram, cleanupFile, sanitizePhotoForTelegram, escapeHtml, getUserInfo, formatCount } = require('../utils/helpers');
 
 /**
  * Handle incoming Telegram inline queries (@bot <query>).
@@ -103,6 +103,32 @@ async function uploadVideoStaging(ctx, videoPath, opts) {
       }
     } catch (err) {
       logger.warn(`Staging video upload failed for chat ${chatId}: ${err.message}`);
+    }
+  }
+  return null;
+}
+
+/**
+ * Upload photo file to staging target to obtain file_id.
+ * Tries targets in order until one succeeds.
+ * @param {object} ctx
+ * @param {string} photoPath
+ * @returns {Promise<{ fileId: string, chatId: number|string, messageId: number }|null>}
+ */
+async function uploadPhotoStaging(ctx, photoPath) {
+  try { await sanitizePhotoForTelegram(photoPath); } catch {}
+  const targets = getStagingChatTargets(ctx);
+  for (const chatId of targets) {
+    try {
+      const sent = await ctx.telegram.sendPhoto(chatId, getFileForTelegram(photoPath), {
+        disable_notification: true
+      });
+      const photos = sent?.photo;
+      if (Array.isArray(photos) && photos.length > 0) {
+        return { fileId: photos[photos.length - 1].file_id, chatId, messageId: sent.message_id };
+      }
+    } catch (err) {
+      logger.warn(`Staging photo upload failed for chat ${chatId}: ${err.message}`);
     }
   }
   return null;
@@ -464,6 +490,180 @@ async function processInlineVideoDownload(ctx, resultId, inlineMessageId, botUse
 }
 
 /**
+ * Background worker to download and deliver an inline Pinterest pin (video or photo) to chat.
+ * @param {object} ctx
+ * @param {string} resultId
+ * @param {string} inlineMessageId
+ */
+async function processInlinePinterestDownload(ctx, resultId, inlineMessageId) {
+  if (inlineMessageId) {
+    if (activeInlineDownloads.has(inlineMessageId)) {
+      logger.info(`Inline Pinterest download already in progress for message: ${inlineMessageId}`);
+      return;
+    }
+    activeInlineDownloads.add(inlineMessageId);
+  }
+
+  const shortToken = resultId.replace(/^pin_/, '');
+  const url = inlineService.getShortLink(shortToken);
+
+  if (!url) {
+    logger.warn(`No URL found for inline Pinterest token: ${shortToken}`);
+    if (inlineMessageId) activeInlineDownloads.delete(inlineMessageId);
+    return;
+  }
+
+  logger.info(`Starting automatic inline Pinterest download for ${url} (resultId: ${resultId})`);
+  let result = null;
+  const filesToCleanup = [];
+
+  try {
+    if (inlineMessageId) {
+      await ctx.telegram.editMessageReplyMarkup(undefined, undefined, inlineMessageId, {
+        inline_keyboard: [
+          [
+            { text: '⏳ Downloading Pinterest media...', callback_data: 'inline_wait:busy' }
+          ]
+        ]
+      }).catch(() => {});
+    }
+
+    result = await videoService.downloadPinterestPost(url);
+    if (result?.shouldFallback) {
+      result = await videoService.download(result.fallbackUrl || result.resolvedUrl || url);
+    }
+
+    const targetUrl = result.resolvedUrl || url;
+    const rawAuthor = result.info?.author || '';
+    const cleanAuthor = rawAuthor.replace(/^@/, '').trim();
+    const caption = cleanAuthor && cleanAuthor !== 'Unknown' && cleanAuthor !== 'Pinterest User'
+      ? `👤 <b>${escapeHtml(cleanAuthor)}</b>`
+      : undefined;
+
+    const buttons = [[{ text: '↗️', url: targetUrl }]];
+
+    if (result.filePath) {
+      filesToCleanup.push(result.filePath);
+      if (result.thumbnailPath) filesToCleanup.push(result.thumbnailPath);
+
+      const staging = await uploadVideoStaging(ctx, result.filePath, {
+        ...(result.thumbnailPath ? { thumbnail: getFileForTelegram(result.thumbnailPath) } : {}),
+        ...(result.width ? { width: result.width } : {}),
+        ...(result.height ? { height: result.height } : {}),
+        ...(result.duration ? { duration: result.duration } : {})
+      });
+
+      if (staging?.fileId && inlineMessageId) {
+        await ctx.telegram.editMessageMedia(
+          undefined, undefined, inlineMessageId,
+          {
+            type: 'video',
+            media: staging.fileId,
+            ...(caption ? { caption, parse_mode: 'HTML' } : {})
+          },
+          { reply_markup: { inline_keyboard: buttons } }
+        );
+        await ctx.telegram.deleteMessage(staging.chatId, staging.messageId).catch(() => {});
+
+        cacheService.set(targetUrl, {
+          fileId: staging.fileId,
+          fileType: 'video',
+          platform: 'Pinterest',
+          title: result.info?.title,
+          author: result.info?.author,
+          duration: String(result.duration || 0),
+          fileSize: result.fileSize,
+          width: result.width,
+          height: result.height
+        });
+      }
+    } else {
+      if (result.imagePaths) filesToCleanup.push(...result.imagePaths);
+      if (Array.isArray(result.media)) {
+        for (const m of result.media) {
+          if (m.path) filesToCleanup.push(m.path);
+          if (m.thumbnailPath) filesToCleanup.push(m.thumbnailPath);
+        }
+      }
+
+      const mediaCount = result.media?.length || result.imagePaths?.length || 0;
+      if (result.type === 'slideshow' && mediaCount > 1) {
+        if (inlineMessageId) {
+          await ctx.telegram.editMessageText(
+            undefined, undefined, inlineMessageId,
+            `This Pinterest pin contains multiple items. Send the <a href="${escapeHtml(url)}">pin link</a> directly to the bot to download the full album.`,
+            { parse_mode: 'HTML', reply_markup: { inline_keyboard: [] } }
+          );
+        }
+        return;
+      }
+
+      const firstPhoto = result.imagePaths?.[0] || result.media?.find(m => m.type === 'photo')?.path;
+      const firstVideo = result.media?.find(m => m.type === 'video');
+
+      if (firstVideo) {
+        const staging = await uploadVideoStaging(ctx, firstVideo.path, {
+          ...(firstVideo.thumbnailPath ? { thumbnail: getFileForTelegram(firstVideo.thumbnailPath) } : {})
+        });
+        if (staging?.fileId && inlineMessageId) {
+          await ctx.telegram.editMessageMedia(
+            undefined, undefined, inlineMessageId,
+            {
+              type: 'video',
+              media: staging.fileId,
+              ...(caption ? { caption, parse_mode: 'HTML' } : {})
+            },
+            { reply_markup: { inline_keyboard: buttons } }
+          );
+          await ctx.telegram.deleteMessage(staging.chatId, staging.messageId).catch(() => {});
+        }
+      } else if (firstPhoto) {
+        const staging = await uploadPhotoStaging(ctx, firstPhoto);
+        if (staging?.fileId && inlineMessageId) {
+          await ctx.telegram.editMessageMedia(
+            undefined, undefined, inlineMessageId,
+            {
+              type: 'photo',
+              media: staging.fileId,
+              ...(caption ? { caption, parse_mode: 'HTML' } : {})
+            },
+            { reply_markup: { inline_keyboard: buttons } }
+          );
+          await ctx.telegram.deleteMessage(staging.chatId, staging.messageId).catch(() => {});
+
+          if ((result.imagePaths?.length || 0) === 1 && (!result.media || result.media.length === 1)) {
+            cacheService.set(targetUrl, {
+              fileId: staging.fileId,
+              fileType: 'photo',
+              platform: 'Pinterest',
+              title: result.info?.title,
+              author: result.info?.author,
+              fileSize: result.fileSize
+            });
+          }
+        }
+      }
+    }
+
+    logger.info(`Successfully delivered inline Pinterest media to message ${inlineMessageId}`);
+  } catch (err) {
+    logger.error(`Failed to process inline Pinterest download for ${url}: ${err.message}`);
+    if (inlineMessageId) {
+      await ctx.telegram.editMessageText(
+        undefined, undefined, inlineMessageId,
+        `❌ <b>Download Failed:</b> ${escapeHtml(err.message)}`,
+        { parse_mode: 'HTML' }
+      ).catch(() => {});
+    }
+  } finally {
+    if (inlineMessageId) activeInlineDownloads.delete(inlineMessageId);
+    for (const f of filesToCleanup) {
+      await cleanupFile(f);
+    }
+  }
+}
+
+/**
  * Handle chosen inline result event.
  * Automatically initiates media synthesis and delivers media directly to the chat.
  * @param {object} ctx
@@ -493,6 +693,14 @@ async function handleChosenInlineResult(ctx) {
   if (resultId.startsWith('sc_')) {
     processInlineSoundCloudDownload(ctx, resultId, inlineMessageId, botUsername).catch(err => {
       logger.error(`Unhandled error in inline SoundCloud processing: ${err.message}`);
+    });
+    return;
+  }
+
+  // Pinterest pins (video or image)
+  if (resultId.startsWith('pin_')) {
+    processInlinePinterestDownload(ctx, resultId, inlineMessageId).catch(err => {
+      logger.error(`Unhandled error in inline Pinterest processing: ${err.message}`);
     });
     return;
   }
@@ -544,6 +752,14 @@ async function handleInlineDownloadCallback(ctx) {
   if (targetId.startsWith('sc_')) {
     processInlineSoundCloudDownload(ctx, targetId, inlineMessageId, botUsername).catch(err => {
       logger.error(`Unhandled error in inline SoundCloud processing via callback: ${err.message}`);
+    });
+    return;
+  }
+
+  // Pinterest pins (video or image)
+  if (targetId.startsWith('pin_')) {
+    processInlinePinterestDownload(ctx, targetId, inlineMessageId).catch(err => {
+      logger.error(`Unhandled error in inline Pinterest processing via callback: ${err.message}`);
     });
     return;
   }

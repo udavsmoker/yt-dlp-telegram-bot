@@ -47,6 +47,17 @@ describe('CacheService (SQLite & URL Normalization)', () => {
       const normalized = cache.normalizeUrl('https://m.soundcloud.com/artist/track-name?in=artist/sets/album&si=abc123xyz&utm_source=clipboard');
       assert.equal(normalized, 'https://soundcloud.com/artist/track-name');
     });
+
+    it('should canonicalize Pinterest URLs across localized subdomains and slugs', () => {
+      const localized = cache.normalizeUrl('https://ru.pinterest.com/pin/664281013778109217/sent/?invite_code=abc&utm_source=share');
+      assert.equal(localized, 'https://pinterest.com/pin/664281013778109217');
+
+      const slugged = cache.normalizeUrl('https://www.pinterest.co.uk/pin/cool-video-title--2885187256207927/?mt=login');
+      assert.equal(slugged, 'https://pinterest.com/pin/2885187256207927');
+
+      const shortlink = cache.normalizeUrl('https://pin.it/abc123XYZ?utm_medium=social');
+      assert.equal(shortlink, 'https://pin.it/abc123XYZ');
+    });
   });
 
   describe('Cache storage and retrieval', () => {

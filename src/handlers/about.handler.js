@@ -11,7 +11,7 @@ async function handleAbout(ctx) {
   const aboutMessage = `ℹ️ <b>About Media & Music Downloader Bot</b>
 
 <b>Architecture & Engines:</b>
-• <b>Video Engine:</b> <code>yt-dlp</code> with specialized multi-platform fallback pipelines (TikTok API/slideshows, Instagram Graph/proxy, Bluesky AT Protocol)
+• <b>Video Engine:</b> <code>yt-dlp</code> with specialized multi-platform fallback pipelines (TikTok API/slideshows, Instagram Graph/proxy, Pinterest API, Bluesky AT Protocol)
 • <b>Music Pipeline:</b> YouTube Music Innertube search engine, yt-dlp audio extractor & FFmpeg audio transcoder
 • <b>Metadata Engine:</b> ID3v2.3 tagging with high-res embedded album artwork
 • <b>Queue & Delivery:</b> Concurrency-controlled sliding-window queue with throttled real-time progress bars

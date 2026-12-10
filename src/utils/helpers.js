@@ -258,6 +258,18 @@ function isPinterestUrl(url) {
   }
 }
 
+function isLineStickerUrl(url) {
+  try {
+    const urlObj = new URL(url);
+    return urlObj.protocol === 'https:' &&
+      urlObj.hostname.toLowerCase() === 'store.line.me' &&
+      !urlObj.port &&
+      /^\/stickershop\/product\/\d+(?:\/[a-z]{2}(?:-[a-z]{2,4})?)?\/?$/i.test(urlObj.pathname);
+  } catch {
+    return false;
+  }
+}
+
 const { Input } = require('telegraf');
 const config = require('../config');
 
@@ -694,6 +706,7 @@ module.exports = {
   isBlueskyPostUrl,
   isTwitterUrl,
   isPinterestUrl,
+  isLineStickerUrl,
   formatFileSize,
   formatDuration,
   renderProgressBar,

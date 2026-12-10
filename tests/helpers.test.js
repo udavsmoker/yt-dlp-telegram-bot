@@ -13,6 +13,7 @@ const {
   isBlueskyPostUrl,
   isTwitterUrl,
   isPinterestUrl,
+  isLineStickerUrl,
   renderProgressBar,
   formatFileSize,
   formatDuration,
@@ -115,6 +116,14 @@ describe('Helpers & Utilities', () => {
       assert.equal(isPinterestUrl('https://pin.it/abc123XYZ'), true);
       assert.equal(isPinterestUrl('https://evilpinterest.com/pin/123456/'), false);
       assert.equal(isPinterestUrl('https://instagram.com/p/123456/'), false);
+    });
+
+    it('should recognize LINE sticker product links without accepting lookalike hosts', () => {
+      assert.equal(isLineStickerUrl('https://store.line.me/stickershop/product/3949828/en'), true);
+      assert.equal(isLineStickerUrl('https://store.line.me/stickershop/product/3949828/zh-Hant'), true);
+      assert.equal(isLineStickerUrl('https://store.line.me/stickershop/product/not-a-number/en'), false);
+      assert.equal(isLineStickerUrl('https://store.line.me.evil.test/stickershop/product/3949828/en'), false);
+      assert.equal(isLineStickerUrl('http://store.line.me/stickershop/product/3949828/en'), false);
     });
   });
 

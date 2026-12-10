@@ -20,6 +20,7 @@ const handleUndo = require('./handlers/undo.handler');
 const handleCancel = require('./handlers/cancel.handler');
 const { handleSearchCommand, handleSearchCallback } = require('./handlers/search.handler');
 const { handleTts } = require('./handlers/tts.handler');
+const handleLineStickerImport = require('./handlers/line-sticker-import.handler');
 const { handleTagCommand } = require('./handlers/tag.handler');
 const { handleCutCommand } = require('./handlers/cut.handler');
 const { handleInlineQuery, handleChosenInlineResult, handleInlineDownloadCallback } = require('./handlers/inline.handler');
@@ -94,6 +95,7 @@ bot.command('undo', handleUndo);
 bot.command('cancel', handleCancel);
 bot.command(['music', 'song', 'track', 'find', 'search'], handleSearchCommand);
 bot.command('tts', handleTts);
+bot.command('importline', handleLineStickerImport);
 bot.command(['tag', 'retag', 'cover', 'edit'], handleTagCommand);
 bot.command('cut', handleCutCommand);
 

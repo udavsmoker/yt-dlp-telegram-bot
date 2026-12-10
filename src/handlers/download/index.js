@@ -2,12 +2,14 @@ const {
   extractUrl,
   getUserInfo,
   isValidVideoUrl,
+  isLineStickerUrl,
   isInstagramPostUrl,
   getInstagramImgIndex
 } = require('../../utils/helpers');
 const settingsService = require('../../services/settings.service');
 const logger = require('../../utils/logger');
 const { downloadLimiter } = require('../../middleware/rate-limit.middleware');
+const handleLineStickerImport = require('../line-sticker-import.handler');
 
 const YouTubeStrategy = require('./strategies/youtube.strategy');
 const InstagramStrategy = require('./strategies/instagram.strategy');
@@ -65,6 +67,10 @@ async function handleDownload(ctx, next) {
   const chatId = ctx.chat.id;
 
   const url = extractUrl(messageText);
+
+  if (url && isLineStickerUrl(url)) {
+    return handleLineStickerImport(ctx, { url });
+  }
 
   if (!url || !isValidVideoUrl(url)) {
     // In private chat, non-command text queries automatically search for songs

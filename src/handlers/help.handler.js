@@ -15,6 +15,7 @@ async function handleHelp(ctx) {
 • <code>/song &lt;title&gt;</code> — Search and download music directly <i>(aliases: /music, /track, /search)</i>
 • <i>In private chat:</i> send any song name without commands to search
 • <code>/mp3</code> — Extract audio from a video (reply to any video message)
+• <code>/importline &lt;url&gt;</code> — Import a static LINE sticker pack (or just send its link)
 • <code>/tag &lt;title&gt; - &lt;artist&gt;</code> — Change title, artist, and cover art (reply to audio)
 • <code>/cover</code> — Update cover art (reply with photo to audio)
 • <code>/cut &lt;start&gt; &lt;end&gt;</code> — Trim video or audio (e.g. <code>/cut 0:15 1:30</code>)

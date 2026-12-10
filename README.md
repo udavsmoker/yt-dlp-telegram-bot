@@ -8,6 +8,7 @@ A Telegram bot for downloading videos and music from YouTube, TikTok, Instagram,
 
 - **Video Downloads**: YouTube (with 1080p / 720p / 480p / audio selector), TikTok (videos & photo slideshows), Instagram (Reels, posts, carousels), Bluesky, Twitter/X, Reddit, and any other site supported by `yt-dlp`.
 - **Spotify Downloader**: Downloads tracks, albums, and playlists of any size (>100 tracks paginated automatically). Converted to 320 kbps MP3 with album cover and ID3 tags.
+- **LINE Sticker Import**: Send a LINE sticker product link (or use `/importline <url>`) to create a Telegram sticker set. Static packs of up to 120 stickers are supported.
 - **Fast Song Search**: Use `/song <title>` (or send any song name directly in private chat). Searches YouTube Music via Innertube API and lets you pick from top 5 results.
 - **Download Controls**:
   - `/cancel` — stop active or queued downloads immediately.
@@ -24,6 +25,7 @@ A Telegram bot for downloading videos and music from YouTube, TikTok, Instagram,
 - **Node.js** 20+
 - **ffmpeg** (`sudo apt install ffmpeg`)
 - **yt-dlp** (`pip install -U yt-dlp`)
+- **ImageMagick** and **bsdtar** (required for LINE sticker imports; Debian/Ubuntu: `sudo apt install imagemagick libarchive-tools`)
 - *(Optional)* [telegram-bot-api](https://github.com/tdlib/telegram-bot-api) running locally for 2000MB uploads instead of 50MB.
 - *(Optional)* [bgutil-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) for YouTube Proof-of-Origin tokens (fixes 403 Forbidden).
 
@@ -57,6 +59,7 @@ npm start
 
 ### Media & Music
 - `<link>` — Send any link from YouTube, Spotify, TikTok, Instagram, etc.
+- `<LINE sticker link>` or `/importline <url>` — Import a static LINE sticker pack into Telegram.
 - `/song <title>` — Search and download a track *(aliases: `/music`, `/track`, `/find`)*.
 - *(Private chat)* — Send any song title as a plain message to search.
 - `/mp3` — Extract audio from a video (reply to a video message).

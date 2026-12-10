@@ -53,6 +53,7 @@ Send me any supported link, and I will deliver the highest quality media directl
 • <b>Inline Mode:</b> Type <code>@${ctx.botInfo?.username || 'bot'}</code> in any chat to share videos or search songs!
 • <b>Song Search:</b> Type any song title in private chat or use <code>/song &lt;title&gt;</code>
 • <b>Audio Extraction & Tagging:</b> <code>/mp3</code>, <code>/tag Title - Artist</code>, <code>/cover</code>
+• <b>Sticker Import:</b> Send a LINE sticker pack link or use <code>/importline &lt;url&gt;</code>
 • <b>Media Tools:</b> <code>/cut</code> (trim media), <code>/tts</code> (text to speech), <code>/demotivate</code>
 
 ⚡ <b>Quick Controls:</b>

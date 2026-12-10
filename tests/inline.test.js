@@ -13,14 +13,62 @@ describe('Inline Mode Service & Handlers', () => {
   describe('Help & Guide Results', () => {
     it('should return guide articles for empty or whitespace query', async () => {
       const resultsEmpty = await inlineService.handleQuery('', 'test_bot');
-      assert.equal(resultsEmpty.length, 2);
+      assert.equal(resultsEmpty.length, 4);
       assert.equal(resultsEmpty[0].type, 'article');
       assert.equal(resultsEmpty[0].id, 'guide_video');
       assert.equal(resultsEmpty[1].id, 'guide_music');
+      assert.ok(resultsEmpty[2].id.startsWith('woof_'));
+      assert.ok(resultsEmpty[3].id.startsWith('meow_'));
       assert.ok(resultsEmpty[0].input_message_content.message_text.includes('@test_bot'));
 
       const resultsSpaces = await inlineService.handleQuery('    ', 'test_bot');
-      assert.equal(resultsSpaces.length, 2);
+      assert.equal(resultsSpaces.length, 4);
+    });
+
+    it('should return a dog-sound inline message around the screenshot length', async () => {
+      const results = await Promise.all(
+        Array.from({ length: 20 }, () => inlineService.handleQuery('woof', 'test_bot'))
+      );
+      const messages = results.map(result => result[0].input_message_content.message_text);
+      const wordCounts = messages.map(message => message.split(/\s+/).length);
+
+      assert.equal(results.length, 20);
+      assert.equal(results[0][0].type, 'article');
+      assert.ok(results[0][0].id.startsWith('woof_'));
+      assert.equal(results[0][0].title, '🐶 Woof');
+      assert.equal(results[0][0].description, undefined);
+      assert.match(results[0][0].thumb_url, /^https:\/\//);
+      assert.ok(wordCounts.every(count => count >= 18 && count <= 130));
+      assert.ok(Math.max(...wordCounts) - Math.min(...wordCounts) > 30);
+      assert.ok(new Set(messages).size > 1);
+      assert.ok(messages.some(message => /\b(?:WOOF|ARF|BARK|AWOOOOO)\b/.test(message)));
+      assert.ok(messages.some(message => message.includes('tail wagging intensifies')));
+      assert.ok(messages.some(message => message.includes('sniff sniff')));
+      assert.ok(messages.some(message => /!!|!!!/.test(message)));
+      assert.ok(messages.every(message => (
+        message.trim() === message && !/\n[ \t]*\n/.test(message)
+      )));
+      assert.equal(inlineService.queryCache.has('test_bot:woof'), false);
+    });
+
+    it('should return a varied cat-sound inline message', async () => {
+      const results = await Promise.all(
+        Array.from({ length: 20 }, () => inlineService.handleQuery('meow', 'test_bot'))
+      );
+      const result = results[0][0];
+      const messages = results.map(([item]) => item.input_message_content.message_text);
+      const wordCount = result.input_message_content.message_text.split(/\s+/).length;
+
+      assert.equal(results.length, 20);
+      assert.ok(result.id.startsWith('meow_'));
+      assert.equal(result.title, '🐱 Meow');
+      assert.equal(result.description, undefined);
+      assert.match(result.thumb_url, /^https:\/\//);
+      assert.ok(wordCount >= 18 && wordCount <= 130);
+      assert.ok(messages.every(message => (
+        message.trim() === message && !/\n[ \t]*\n/.test(message)
+      )));
+      assert.equal(inlineService.queryCache.has('test_bot:meow'), false);
     });
   });
 
@@ -203,8 +251,27 @@ describe('Inline Mode Service & Handlers', () => {
 
       await handleInlineQuery(mockCtx);
       assert.ok(Array.isArray(answeredResults));
-      assert.equal(answeredResults.length, 2);
-      assert.equal(answeredOptions.cache_time, 60);
+      assert.equal(answeredResults.length, 4);
+      assert.ok(answeredResults[2].id.startsWith('woof_'));
+      assert.ok(answeredResults[3].id.startsWith('meow_'));
+      assert.equal(answeredOptions.cache_time, 0);
+      assert.equal(answeredOptions.is_personal, true);
+    });
+
+    it('should disable caching for random dog-sound inline results', async () => {
+      let answeredOptions = null;
+      const mockCtx = {
+        inlineQuery: { query: 'woof' },
+        botInfo: { username: 'my_awesome_bot' },
+        answerInlineQuery: async (_results, options) => {
+          answeredOptions = options;
+        }
+      };
+
+      await handleInlineQuery(mockCtx);
+
+      assert.equal(answeredOptions.cache_time, 0);
+      assert.equal(answeredOptions.is_personal, true);
     });
   });
 });

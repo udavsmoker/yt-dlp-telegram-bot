@@ -19,10 +19,13 @@ async function handleInlineQuery(ctx) {
 
   try {
     const results = await inlineService.handleQuery(query, botUsername);
+    const isRandomAnimalResult = results.some(result => (
+      result.id.startsWith('woof_') || result.id.startsWith('meow_')
+    ));
 
     await ctx.answerInlineQuery(results, {
-      cache_time: 60,
-      is_personal: false
+      cache_time: isRandomAnimalResult ? 0 : 60,
+      is_personal: isRandomAnimalResult
     });
   } catch (err) {
     logger.error(`Inline query failed for "${query}": ${err.message}`);

@@ -7,6 +7,105 @@ const pinterestService = require('./pinterest.service');
 const logger = require('../utils/logger');
 const { escapeHtml, formatDuration, isTikTokUrl, isYouTubeUrl, isInstagramUrl, isTwitterUrl, isPinterestUrl, formatCount } = require('../utils/helpers');
 
+const WOOF_WORDS = [
+  'ruff', 'arf', 'arrrf', 'woof', 'woooof', 'wuff', 'wuuff', 'grr',
+  'grrr', 'bark', 'baaark', 'awoo', 'aawo', 'aaaro', 'aro', 'yip',
+  'yap', 'bork', 'snarf', 'rrruff', 'wuuuff', 'bwoo', 'hrr', 'huff',
+  'puff', 'yelp', 'howl', 'sniff', 'snuff', 'rawr', 'grumble', 'bawf',
+  'grrruff', 'bowwow', 'woof-woof', 'mrrf', 'awooo', 'yowf', 'WOOF',
+  'ARF', 'BARK', 'AWOOOOO', 'grrrr', '🐕', '🐾', ':3'
+];
+
+const WOOF_PHRASES = [
+  ['ruff', 'ruff', 'arf'],
+  ['grrr', 'woof', 'bark'],
+  ['awoo', 'awoo', 'yip', 'yap'],
+  ['bork', 'snarf', 'wuff'],
+  ['wuff', 'wuuff', 'arf', 'woof'],
+  ['rrruff', 'grrr', 'baaark'],
+  ['howl', 'awooo', 'woooof'],
+  ['sniff', 'snuff', 'grumble'],
+  ['bark', 'bark', 'bowwow'],
+  ['yelp', 'yip', 'yap', 'rawr'],
+  ['huff', 'puff', 'bwoo'],
+  ['arf', 'grrruff', 'mrrf', 'ruff'],
+  ['ARF', 'ARF', 'WOOF', 'WOOF'],
+  ['AWOOOOO', 'awooooo', 'awooooo'],
+  ['sniff', 'sniff', 'WOOF', 'WOOF'],
+  ['grrrr', 'woof', 'woof'],
+  ['yip', 'yip', 'BARK', 'BARK'],
+  ['tail', 'wagging', 'intensifies'],
+  ['🐕', 'ruff', 'ruff', '🐾']
+];
+
+const WOOF_SEPARATORS = [', ', '! ', '!! ', '!!! ', '... ', ' — ', '?! ', '~ '];
+
+const MEOW_WORDS = [
+  'meow', 'mew', 'maow', 'nya', 'nyaa', 'nyaaaa', 'prrp', 'mrrp',
+  'mrrrow', 'meowww', 'meowwww', 'mrow', 'mrr', 'purrr', 'purr',
+  'hiss', 'meww', 'nyaow', 'mao', 'mraow', ':3', 'nyaaow', 'rrnya',
+  'meor', 'mlem', 'mewmew', 'prrr', 'mrrow', 'meowmeow', 'nyaa'
+];
+
+const MEOW_PHRASES = [
+  ['mew', 'maow', 'nya'],
+  ['nyaaa', 'meowww', 'prrp'],
+  ['mrrrow', 'mrrrp', 'meow'],
+  ['purr', 'purrr', 'meww'],
+  ['nyaow', 'mraow', 'mrrp'],
+  ['meow', 'meowww', 'nyaaaa'],
+  ['hiss', 'mew', 'prrr'],
+  ['mlem', ':3', 'mrrrow'],
+  ['mao', 'nyaa', 'mewmew'],
+  ['rrnya', 'mrrow', 'purrr', 'prrp']
+];
+
+function randomInt(min, max) {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function generateAnimalMessage(words, phrases, separators = [', ', '! ', '... ', ' — ']) {
+  const wordCount = randomInt(18, 130);
+  const style = randomInt(0, 2);
+  const messageWords = [];
+
+  while (messageWords.length < wordCount) {
+    if (style === 0 || Math.random() < 0.4) {
+      messageWords.push(words[randomInt(0, words.length - 1)]);
+      continue;
+    }
+
+    const phrase = phrases[randomInt(0, phrases.length - 1)];
+    const repetitions = randomInt(1, style === 1 ? 2 : 3);
+    for (let i = 0; i < repetitions; i++) {
+      messageWords.push(...phrase);
+    }
+  }
+
+  messageWords.length = wordCount;
+
+  if (style === 0) {
+    return messageWords.join(' ');
+  }
+
+  const chunks = [];
+  for (let index = 0; index < messageWords.length;) {
+    const chunkSize = randomInt(style === 1 ? 4 : 7, style === 1 ? 12 : 18);
+    chunks.push(messageWords.slice(index, index + chunkSize).join(' '));
+    index += chunkSize;
+  }
+
+  if (style === 1) {
+    return chunks.map((chunk, index) => (
+      index < chunks.length - 1
+        ? `${chunk}${separators[randomInt(0, separators.length - 1)]}`
+        : chunk
+    )).join('');
+  }
+
+  return chunks.join('\n');
+}
+
 class InlineService {
   constructor() {
     // In-memory query cache to throttle identical queries (TTL: 60s)
@@ -109,7 +208,7 @@ class InlineService {
   }
 
   /**
-   * Build onboarding guide articles shown on empty or whitespace queries.
+   * Build onboarding and random-message results shown on empty queries.
    * @param {string} botUsername
    * @returns {Array<object>}
    */
@@ -152,8 +251,42 @@ class InlineService {
           ),
           parse_mode: 'HTML'
         }
-      }
+      },
+      this.buildRandomWoofResult(),
+      this.buildRandomMeowResult()
     ];
+  }
+
+  /**
+   * Create an inline result containing a randomly generated dog-sound message.
+   * @returns {object}
+   */
+  buildRandomWoofResult() {
+    return {
+      type: 'article',
+      id: `woof_${Math.random().toString(36).slice(2, 10)}`,
+      title: '🐶 Woof',
+      thumb_url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f436.png',
+      input_message_content: {
+        message_text: generateAnimalMessage(WOOF_WORDS, WOOF_PHRASES, WOOF_SEPARATORS)
+      }
+    };
+  }
+
+  /**
+   * Create an inline result containing a randomly generated cat-sound message.
+   * @returns {object}
+   */
+  buildRandomMeowResult() {
+    return {
+      type: 'article',
+      id: `meow_${Math.random().toString(36).slice(2, 10)}`,
+      title: '🐱 Meow',
+      thumb_url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f431.png',
+      input_message_content: {
+        message_text: generateAnimalMessage(MEOW_WORDS, MEOW_PHRASES)
+      }
+    };
   }
 
   /**
@@ -689,7 +822,7 @@ class InlineService {
   }
 
   /**
-   * Master query router: determines whether query is empty, a URL, or a song search.
+   * Master query router for help, random messages, URLs, and song searches.
    * @param {string} rawQuery
    * @param {string} botUsername
    * @returns {Promise<Array<object>>}
@@ -698,6 +831,14 @@ class InlineService {
     const query = (rawQuery || '').trim();
     if (!query) {
       return this.buildHelpResults(botUsername);
+    }
+
+    if (/^(?:woof|bark|dog|гав|вуф)(?:\s|$)/i.test(query)) {
+      return [this.buildRandomWoofResult()];
+    }
+
+    if (/^(?:meow|mew|cat|мяу|nya)(?:\s|$)/i.test(query)) {
+      return [this.buildRandomMeowResult()];
     }
 
     // Check query cache

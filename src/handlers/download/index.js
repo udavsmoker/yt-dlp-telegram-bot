@@ -2,6 +2,7 @@ const {
   extractUrl,
   getUserInfo,
   isValidVideoUrl,
+  isLineEmojiUrl,
   isLineStickerUrl,
   isInstagramPostUrl,
   getInstagramImgIndex
@@ -68,7 +69,7 @@ async function handleDownload(ctx, next) {
 
   const url = extractUrl(messageText);
 
-  if (url && isLineStickerUrl(url)) {
+  if (url && (isLineStickerUrl(url) || isLineEmojiUrl(url))) {
     return handleLineStickerImport(ctx, { url });
   }
 

@@ -3,18 +3,23 @@ const fs = require('fs').promises;
 const path = require('path');
 const lineStickerService = require('../services/line-sticker.service');
 const { downloadLimiter } = require('../middleware/rate-limit.middleware');
-const { escapeHtml, extractUrl, isLineStickerUrl } = require('../utils/helpers');
+const {
+  escapeHtml,
+  extractUrl,
+  isLineEmojiUrl,
+  isLineStickerUrl
+} = require('../utils/helpers');
 const logger = require('../utils/logger');
 
 const importsInProgress = new Set();
 const TELEGRAM_API_TIMEOUT_MS = 45_000;
 
-function createStickerSetName(packageId, botUsername) {
+function createStickerSetName(packageId, botUsername, prefix = 'line') {
   const username = botUsername.replace(/^@/, '').toLowerCase();
   const suffix = `_by_${username}`;
   const randomPart = `_${crypto.randomBytes(3).toString('hex')}`;
   const prefixLimit = 64 - suffix.length - randomPart.length;
-  const packPrefix = `line${packageId}`.slice(0, prefixLimit);
+  const packPrefix = `${prefix}${packageId}`.slice(0, prefixLimit);
   return `${packPrefix}${randomPart}${suffix}`;
 }
 
@@ -88,29 +93,46 @@ async function updateStatus(ctx, statusMessage, text) {
   }, 15_000);
 }
 
-async function importStickerPack(ctx, userId, statusMessage, url) {
+async function importStickerPack(ctx, userId, statusMessage, url, importAs = 'sticker') {
   let pack;
   let createdSetName = null;
   let addedCount = 0;
+  const isEmojiPack = isLineEmojiUrl(url);
+  const isCustomEmoji = importAs === 'custom_emoji';
 
   try {
-    pack = await lineStickerService.downloadAndConvert(url, async (completed, total) => {
+    const onProgress = async (completed, total) => {
       if (completed === total || completed % 10 === 0) {
-        await updateStatus(ctx, statusMessage, `🛠 Preparing LINE stickers: ${completed}/${total}`);
+        await updateStatus(
+          ctx,
+          statusMessage,
+          `🛠 Preparing LINE ${isEmojiPack ? 'emoji' : 'stickers'}: ${completed}/${total}`
+        );
       }
-    });
+    };
+    pack = isEmojiPack
+      ? await lineStickerService.downloadEmojiAndConvert(url, {
+        outputSize: isCustomEmoji ? 100 : 512,
+        onProgress
+      })
+      : await lineStickerService.downloadAndConvert(url, onProgress);
 
     const botInfo = ctx.botInfo || await ctx.telegram.getMe();
-    const stickerSetName = createStickerSetName(pack.packageId, botInfo.username);
+    const stickerSetName = createStickerSetName(
+      pack.packageId,
+      botInfo.username,
+      isEmojiPack ? 'lineemoji' : 'line'
+    );
     const stickers = [];
 
     for (const [index, stickerPath] of pack.stickerPaths.entries()) {
       if (index % 10 === 0) {
-        logger.info(`Uploading LINE sticker pack ${pack.packageId}: ${index + 1}/${pack.stickerPaths.length}`);
+        const contentName = isEmojiPack ? 'emoji' : 'sticker';
+        logger.info(`Uploading LINE ${contentName} pack ${pack.packageId}: ${index + 1}/${pack.stickerPaths.length}`);
         await updateStatus(
           ctx,
           statusMessage,
-          `📤 Uploading LINE stickers to Telegram: ${index + 1}/${pack.stickerPaths.length}`
+          `📤 Uploading LINE ${isEmojiPack ? 'emoji' : 'stickers'} to Telegram: ${index + 1}/${pack.stickerPaths.length}`
         );
       }
 
@@ -130,7 +152,8 @@ async function importStickerPack(ctx, userId, statusMessage, url) {
       user_id: userId,
       name: stickerSetName,
       title: pack.title,
-      stickers: stickers.slice(0, 50)
+      stickers: stickers.slice(0, 50),
+      sticker_type: isCustomEmoji ? 'custom_emoji' : 'regular'
     });
     createdSetName = stickerSetName;
     addedCount = Math.min(stickers.length, 50);
@@ -145,20 +168,21 @@ async function importStickerPack(ctx, userId, statusMessage, url) {
     }
 
     const stickerUrl = `https://t.me/addstickers/${stickerSetName}`;
+    const setType = isCustomEmoji ? 'custom emoji' : 'sticker';
     await updateStatus(
       ctx,
       statusMessage,
-      `✅ Imported <b>${escapeHtml(pack.title)}</b> (${addedCount} stickers).\n${stickerUrl}`
+      `✅ Imported <b>${escapeHtml(pack.title)}</b> (${addedCount} ${setType}s).\n${stickerUrl}`
     );
-    logger.info(`Imported LINE sticker pack ${pack.packageId} for user ${userId}: ${addedCount} stickers`);
+    logger.info(`Imported LINE ${isEmojiPack ? 'emoji' : 'sticker'} pack ${pack.packageId} for user ${userId} as ${isCustomEmoji ? 'custom emoji' : 'stickers'}: ${addedCount} items`);
   } catch (error) {
-    logger.error(`LINE sticker import failed for user ${userId}:`, error);
+    logger.error(`LINE ${isEmojiPack ? 'emoji' : 'sticker'} import failed for user ${userId}:`, error);
     const partialMessage = createdSetName
       ? ` The partially imported set is available at https://t.me/addstickers/${createdSetName} (${addedCount}/${pack?.stickerPaths.length || 0} stickers).`
       : '';
     const reason = escapeHtml(error.description || error.message || 'Unknown error');
     try {
-      await updateStatus(ctx, statusMessage, `❌ Could not import LINE stickers: ${reason}.${partialMessage}`);
+      await updateStatus(ctx, statusMessage, `❌ Could not import LINE ${isEmojiPack ? 'emoji' : 'stickers'}: ${reason}.${partialMessage}`);
     } catch (statusError) {
       logger.error(`Failed to report LINE sticker import failure for user ${userId}:`, statusError);
     }
@@ -167,11 +191,21 @@ async function importStickerPack(ctx, userId, statusMessage, url) {
   }
 }
 
+function startStickerImport(ctx, userId, statusMessage, url, importAs) {
+  const userKey = String(userId);
+  void importStickerPack(ctx, userId, statusMessage, url, importAs)
+    .catch(error => {
+      logger.error(`Unexpected LINE sticker import failure for user ${userId}:`, error);
+    })
+    .finally(() => importsInProgress.delete(userKey));
+}
+
 async function handleLineStickerImport(ctx, options = {}) {
   const messageText = ctx.message?.text || ctx.message?.caption || '';
   const url = options.url || extractUrl(messageText);
-  if (!url || !isLineStickerUrl(url)) {
-    return ctx.reply('Send a LINE sticker product URL, or use /importline <url>.');
+  const isEmojiPack = url && isLineEmojiUrl(url);
+  if (!url || (!isLineStickerUrl(url) && !isEmojiPack)) {
+    return ctx.reply('Send a LINE sticker or emoji product URL, or use /importline <url>.');
   }
 
   const userId = ctx.from?.id;
@@ -189,20 +223,73 @@ async function handleLineStickerImport(ctx, options = {}) {
     return ctx.reply('⏱ Please wait a moment before importing another sticker pack.');
   }
 
+  if (isEmojiPack) {
+    const packageId = lineStickerService.extractEmojiPackageId(url);
+    return ctx.reply(
+      'Choose how to import this LINE emoji pack. Telegram custom emoji can only be used by Premium users; sticker packs work for everyone.',
+      {
+        reply_markup: {
+          inline_keyboard: [[
+            {
+              text: '🧩 As sticker pack',
+              callback_data: `lineemoji:sticker:${packageId}:${userKey}`
+            },
+            {
+              text: '✨ As custom emoji (Premium)',
+              callback_data: `lineemoji:custom:${packageId}:${userKey}`
+            }
+          ]]
+        }
+      }
+    );
+  }
+
   importsInProgress.add(userKey);
-  let statusMessage;
   try {
-    statusMessage = await ctx.reply('⏳ Fetching LINE sticker pack...');
+    const statusMessage = await ctx.reply('⏳ Fetching LINE sticker pack...');
+    startStickerImport(ctx, userId, statusMessage, url, 'sticker');
   } catch (error) {
     importsInProgress.delete(userKey);
     throw error;
   }
-
-  void importStickerPack(ctx, userId, statusMessage, url)
-    .catch(error => {
-      logger.error(`Unexpected LINE sticker import failure for user ${userId}:`, error);
-    })
-    .finally(() => importsInProgress.delete(userKey));
 }
+
+async function handleLineEmojiImportChoice(ctx) {
+  const match = ctx.callbackQuery?.data?.match(/^lineemoji:(sticker|custom):([a-f0-9]{24}):(\d{1,20})$/i);
+  if (!match) {
+    return ctx.answerCbQuery('This import option is invalid or has expired.', { show_alert: true });
+  }
+
+  const [, choice, packageId, ownerId] = match;
+  if (String(ctx.from?.id) !== ownerId) {
+    return ctx.answerCbQuery('Only the person who sent the LINE link can choose the import type.', {
+      show_alert: true
+    });
+  }
+
+  const userKey = String(ctx.from.id);
+  if (importsInProgress.has(userKey)) {
+    return ctx.answerCbQuery('A sticker import is already in progress.', { show_alert: true });
+  }
+
+  const statusMessage = ctx.callbackQuery.message;
+  if (!statusMessage || !ctx.chat) {
+    return ctx.answerCbQuery('This import option has expired.', { show_alert: true });
+  }
+
+  importsInProgress.add(userKey);
+  const importAs = choice === 'custom' ? 'custom_emoji' : 'sticker';
+  const url = `https://store.line.me/emojishop/product/${packageId}/en`;
+  try {
+    await ctx.answerCbQuery(choice === 'custom' ? 'Creating custom emoji...' : 'Creating sticker pack...');
+    await updateStatus(ctx, statusMessage, '⏳ Fetching LINE emoji pack...');
+    startStickerImport(ctx, ctx.from.id, statusMessage, url, importAs);
+  } catch (error) {
+    importsInProgress.delete(userKey);
+    throw error;
+  }
+}
+
+handleLineStickerImport.handleEmojiImportChoice = handleLineEmojiImportChoice;
 
 module.exports = handleLineStickerImport;

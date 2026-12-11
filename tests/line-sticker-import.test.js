@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
+const axios = require('axios');
 const lineStickerService = require('../src/services/line-sticker.service');
 const handleLineStickerImport = require('../src/handlers/line-sticker-import.handler');
 
@@ -64,6 +65,11 @@ describe('LINE sticker imports', () => {
     );
     assert.equal(lineStickerService.extractPackageId('https://store.line.me/stickershop/product/abc/en'), null);
     assert.equal(lineStickerService.extractPackageId('https://evil.test/stickershop/product/3949828/en'), null);
+    assert.equal(
+      lineStickerService.extractEmojiPackageId('https://store.line.me/emojishop/product/5bfcd6af040ab139c41b2df9/en'),
+      '5bfcd6af040ab139c41b2df9'
+    );
+    assert.equal(lineStickerService.extractEmojiPackageId('https://store.line.me/emojishop/product/3949828/en'), null);
   });
 
   it('uses the requested locale when selecting a LINE pack title', () => {
@@ -79,6 +85,164 @@ describe('LINE sticker imports', () => {
       lineStickerService.getPackTitle(productInfo, 'https://store.line.me/stickershop/product/3949828/zh-Hant'),
       '繁體中文標題'
     );
+  });
+
+  it('accepts legacy LINE metadata without animation flags but rejects explicitly animated packs', async () => {
+    const originalGet = axios.get;
+    const sourceUrl = 'https://store.line.me/stickershop/product/1117652/en';
+    const baseMetadata = {
+      packageId: '1117652',
+      title: { en: 'Nhilistic Girlfriend' },
+      stickers: [{ id: 4806600 }]
+    };
+
+    try {
+      axios.get = async () => ({ data: baseMetadata });
+      const pack = await lineStickerService._fetchProductInfo('1117652', sourceUrl);
+      assert.equal(pack.title, 'Nhilistic Girlfriend');
+
+      axios.get = async () => ({
+        data: { ...baseMetadata, hasAnimation: true, stickerResourceType: 'ANIMATION' }
+      });
+      await assert.rejects(
+        lineStickerService._fetchProductInfo('1117652', sourceUrl),
+        /Animated LINE sticker packs are not supported/
+      );
+    } finally {
+      axios.get = originalGet;
+    }
+  });
+
+  it('loads LINE emoji metadata and resolves the pack title from the store page', async () => {
+    const originalGet = axios.get;
+    const packageId = '5bfcd6af040ab139c41b2df9';
+    const sourceUrl = `https://store.line.me/emojishop/product/${packageId}/en`;
+
+    try {
+      axios.get = async url => {
+        if (url.endsWith('/meta.json')) {
+          return {
+            data: {
+              productId: packageId,
+              orders: ['001', '002'],
+              altTexts: { '001': 'emoji', '002': 'emoji' }
+            }
+          };
+        }
+        return {
+          data: '<meta property="og:title" content="Dog girls Emoji – LINE Emoji | LINE STORE">'
+        };
+      };
+
+      const pack = await lineStickerService._fetchEmojiProductInfo(packageId, sourceUrl);
+      assert.equal(pack.title, 'Dog girls Emoji');
+      assert.deepEqual(pack.orderIds, ['001', '002']);
+    } finally {
+      axios.get = originalGet;
+    }
+  });
+
+  it('offers emoji import types and creates regular or Premium custom emoji sets', async () => {
+    const originalDownloadEmojiAndConvert = lineStickerService.downloadEmojiAndConvert;
+    const packageId = '5bfcd6af040ab139c41b2df9';
+    const sourceUrl = `https://store.line.me/emojishop/product/${packageId}/en`;
+    const conversionSizes = [];
+    const fixtures = await createStickerFixtures(1);
+    let activeUploadMock;
+
+    lineStickerService.downloadEmojiAndConvert = async (url, options) => {
+      assert.equal(url, sourceUrl);
+      conversionSizes.push(options.outputSize);
+      return {
+        packageId,
+        title: 'Dog girls Emoji',
+        stickerPaths: fixtures.paths,
+        cleanup: async () => {}
+      };
+    };
+
+    const runChoice = async (choice, userId, expectedStickerType, expectedSize) => {
+      const finalStatus = deferred();
+      let createRequest;
+      const ctx = {
+        callbackQuery: {
+          data: `lineemoji:${choice}:${packageId}:${userId}`,
+          message: { message_id: userId + 1 }
+        },
+        chat: { id: userId + 2 },
+        from: { id: userId },
+        answerCbQuery: async () => {},
+        botInfo: { username: 'test_sticker_bot' },
+        telegram: {
+          token: 'test-token',
+          options: {
+            apiRoot: 'http://127.0.0.1:8081',
+            apiMode: 'bot',
+            testEnv: false
+          },
+          callApi: async (method, payload) => {
+            if (method === 'editMessageText') {
+              if (payload.text.startsWith('✅ Imported')) finalStatus.resolve(payload.text);
+              return true;
+            }
+            if (method === 'createNewStickerSet') {
+              createRequest = payload;
+              return true;
+            }
+            throw new Error(`Unexpected Telegram API method: ${method}`);
+          }
+        }
+      };
+      activeUploadMock = mockStickerUploads(userId, async () => {});
+
+      try {
+        await handleLineStickerImport.handleEmojiImportChoice(ctx);
+        const statusText = await finalStatus.promise;
+        assert.equal(createRequest.sticker_type, expectedStickerType);
+        assert.equal(createRequest.stickers.length, 1);
+        assert.equal(createRequest.stickers[0].format, 'static');
+        assert.equal(conversionSizes.at(-1), expectedSize);
+        assert.match(statusText, expectedStickerType === 'custom_emoji' ? /custom emoji/ : /stickers/);
+      } finally {
+        activeUploadMock.restore();
+      }
+    };
+
+    try {
+      let selectionText;
+      let selectionMarkup;
+      await handleLineStickerImport({
+        message: { text: sourceUrl },
+        from: { id: 7100 },
+        chat: { id: 7101 },
+        reply: async (text, options) => {
+          selectionText = text;
+          selectionMarkup = options.reply_markup.inline_keyboard[0];
+          return { message_id: 7102 };
+        }
+      });
+
+      assert.match(selectionText, /Premium users/);
+      assert.match(selectionMarkup[0].text, /sticker pack/);
+      assert.match(selectionMarkup[1].text, /custom emoji \(Premium\)/);
+      assert.ok(selectionMarkup.every(button => button.callback_data.length <= 64));
+
+      let accessDenied;
+      await handleLineStickerImport.handleEmojiImportChoice({
+        callbackQuery: { data: selectionMarkup[0].callback_data },
+        from: { id: 7102 },
+        answerCbQuery: async (text, options) => { accessDenied = { text, options }; }
+      });
+      assert.match(accessDenied.text, /Only the person who sent/);
+      assert.equal(accessDenied.options.show_alert, true);
+
+      await runChoice('sticker', 7103, 'regular', 512);
+      await runChoice('custom', 7104, 'custom_emoji', 100);
+    } finally {
+      activeUploadMock?.restore();
+      lineStickerService.downloadEmojiAndConvert = originalDownloadEmojiAndConvert;
+      await fixtures.cleanup();
+    }
   });
 
   it('imports a LINE link into a Telegram sticker set', async () => {

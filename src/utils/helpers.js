@@ -270,6 +270,18 @@ function isLineStickerUrl(url) {
   }
 }
 
+function isLineEmojiUrl(url) {
+  try {
+    const urlObj = new URL(url);
+    return urlObj.protocol === 'https:' &&
+      urlObj.hostname.toLowerCase() === 'store.line.me' &&
+      !urlObj.port &&
+      /^\/emojishop\/product\/[a-f0-9]{24}(?:\/[a-z]{2}(?:-[a-z]{2,4})?)?\/?$/i.test(urlObj.pathname);
+  } catch {
+    return false;
+  }
+}
+
 const { Input } = require('telegraf');
 const config = require('../config');
 
@@ -707,6 +719,7 @@ module.exports = {
   isTwitterUrl,
   isPinterestUrl,
   isLineStickerUrl,
+  isLineEmojiUrl,
   formatFileSize,
   formatDuration,
   renderProgressBar,

@@ -14,6 +14,7 @@ const {
   isTwitterUrl,
   isPinterestUrl,
   isLineStickerUrl,
+  isLineEmojiUrl,
   renderProgressBar,
   formatFileSize,
   formatDuration,
@@ -124,6 +125,13 @@ describe('Helpers & Utilities', () => {
       assert.equal(isLineStickerUrl('https://store.line.me/stickershop/product/not-a-number/en'), false);
       assert.equal(isLineStickerUrl('https://store.line.me.evil.test/stickershop/product/3949828/en'), false);
       assert.equal(isLineStickerUrl('http://store.line.me/stickershop/product/3949828/en'), false);
+    });
+
+    it('should recognize LINE emoji product links without accepting lookalike hosts', () => {
+      assert.equal(isLineEmojiUrl('https://store.line.me/emojishop/product/5bfcd6af040ab139c41b2df9/en'), true);
+      assert.equal(isLineEmojiUrl('https://store.line.me/emojishop/product/not-an-id/en'), false);
+      assert.equal(isLineEmojiUrl('https://store.line.me.evil.test/emojishop/product/5bfcd6af040ab139c41b2df9/en'), false);
+      assert.equal(isLineEmojiUrl('http://store.line.me/emojishop/product/5bfcd6af040ab139c41b2df9/en'), false);
     });
   });
 

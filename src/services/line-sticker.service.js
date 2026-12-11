@@ -4,7 +4,7 @@ const { promisify } = require('util');
 const { execFile: execFileCallback } = require('child_process');
 const axios = require('axios');
 const config = require('../config');
-const { isLineStickerUrl } = require('../utils/helpers');
+const { isLineEmojiUrl, isLineStickerUrl } = require('../utils/helpers');
 
 const execFile = promisify(execFileCallback);
 const MAX_STICKERS = 120;
@@ -15,6 +15,45 @@ const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/12
 function extractPackageId(url) {
   if (!isLineStickerUrl(url)) return null;
   return new URL(url).pathname.match(/\/product\/(\d+)/i)?.[1] || null;
+}
+
+function extractEmojiPackageId(url) {
+  if (!isLineEmojiUrl(url)) return null;
+  return new URL(url).pathname.match(/\/product\/([a-f0-9]{24})/i)?.[1] || null;
+}
+
+function decodeHtmlEntities(text) {
+  return text.replace(/&(?:amp|quot|apos|#39|lt|gt);|&#(?:x([0-9a-f]+)|(\d+));/gi, entity => {
+    const namedEntities = {
+      '&amp;': '&',
+      '&quot;': '"',
+      '&apos;': "'",
+      '&#39;': "'",
+      '&lt;': '<',
+      '&gt;': '>'
+    };
+    const named = namedEntities[entity.toLowerCase()];
+    if (named) return named;
+    const codePoint = entity.toLowerCase().startsWith('&#x')
+      ? parseInt(entity.slice(3, -1), 16)
+      : parseInt(entity.slice(2, -1), 10);
+    return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : entity;
+  });
+}
+
+function getEmojiPackTitle(html, packageId) {
+  const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
+  for (const tag of metaTags) {
+    const property = tag.match(/\bproperty=["']og:title["']/i);
+    const content = tag.match(/\bcontent=["']([^"']+)["']/i);
+    if (!property || !content) continue;
+
+    const title = decodeHtmlEntities(content[1])
+      .replace(/\s*[–-]\s*LINE Emoji(?:\s*\|\s*LINE STORE)?\s*$/i, '')
+      .trim();
+    if (title) return title.slice(0, 64);
+  }
+  return `LINE Emoji ${packageId}`;
 }
 
 function getPackTitle(productInfo, url) {
@@ -69,7 +108,10 @@ class LineStickerService {
     if (!info || String(info.packageId) !== packageId || !Array.isArray(info.stickers)) {
       throw new Error('LINE returned invalid sticker pack metadata.');
     }
-    if (info.hasAnimation || info.stickerResourceType !== 'STATIC') {
+    const resourceType = typeof info.stickerResourceType === 'string'
+      ? info.stickerResourceType.toUpperCase()
+      : null;
+    if (info.hasAnimation === true || (resourceType && resourceType !== 'STATIC')) {
       throw new Error('Animated LINE sticker packs are not supported yet. This importer currently supports static packs.');
     }
     if (info.stickers.length === 0 || info.stickers.length > MAX_STICKERS) {
@@ -82,14 +124,52 @@ class LineStickerService {
     return { ...info, title };
   }
 
-  async _convertImage(inputPath, outputPath, imageMagickCommand) {
+  async _fetchEmojiProductInfo(packageId, sourceUrl) {
+    const metadataUrl = `https://stickershop.line-scdn.net/sticonshop/v1/sticon/${packageId}/iphone/meta.json`;
+    const { data: metadata } = await axios.get(metadataUrl, {
+      timeout: 15000,
+      maxContentLength: 1024 * 1024,
+      headers: {
+        'User-Agent': USER_AGENT,
+        'Accept': 'application/json'
+      }
+    });
+
+    if (!metadata || String(metadata.productId).toLowerCase() !== packageId.toLowerCase() ||
+        !Array.isArray(metadata.orders)) {
+      throw new Error('LINE returned invalid emoji pack metadata.');
+    }
+    if (metadata.orders.length === 0 || metadata.orders.length > MAX_STICKERS) {
+      throw new Error(`This LINE emoji pack must contain between 1 and ${MAX_STICKERS} emoji.`);
+    }
+
+    const orderIds = metadata.orders.map(order => String(order));
+    if (orderIds.some(order => !/^\d{3}$/.test(order)) || new Set(orderIds).size !== orderIds.length) {
+      throw new Error('LINE returned invalid emoji identifiers.');
+    }
+
+    const { data: page } = await axios.get(sourceUrl, {
+      timeout: 15000,
+      maxContentLength: 2 * 1024 * 1024,
+      responseType: 'text',
+      headers: { 'User-Agent': USER_AGENT }
+    });
+
+    return {
+      packageId,
+      title: getEmojiPackTitle(page, packageId),
+      orderIds
+    };
+  }
+
+  async _convertImage(inputPath, outputPath, imageMagickCommand, outputSize = 512) {
     const baseArgs = [
       inputPath,
       '-strip',
-      '-resize', '512x512',
+      '-resize', `${outputSize}x${outputSize}`,
       '-gravity', 'center',
       '-background', 'none',
-      '-extent', '512x512',
+      '-extent', `${outputSize}x${outputSize}`,
       '-define', 'png:compression-level=9'
     ];
 
@@ -121,6 +201,39 @@ class LineStickerService {
 
     const productInfo = await this._fetchProductInfo(packageId, url);
     const downloadUrl = `https://stickershop.line-scdn.net/stickershop/v1/product/${packageId}/iphone/stickers@2x.zip`;
+    return this._downloadAndConvertArchive({
+      packageId,
+      title: productInfo.title,
+      itemIds: productInfo.stickers.map(sticker => String(sticker.id)),
+      downloadUrl,
+      sourceUrl: url,
+      imagePattern: /(?:^|\/)(\d+)@2x\.png$/i,
+      outputSize: 512,
+      onProgress
+    });
+  }
+
+  async downloadEmojiAndConvert(url, { outputSize = 512, onProgress = () => {} } = {}) {
+    const packageId = extractEmojiPackageId(url);
+    if (!packageId) {
+      throw new Error('Send a valid LINE emoji product link, such as https://store.line.me/emojishop/product/5bfcd6af040ab139c41b2df9/en.');
+    }
+
+    const productInfo = await this._fetchEmojiProductInfo(packageId, url);
+    const downloadUrl = `https://stickershop.line-scdn.net/sticonshop/v1/${packageId}/sticon/iphone/package.zip`;
+    return this._downloadAndConvertArchive({
+      packageId,
+      title: productInfo.title,
+      itemIds: productInfo.orderIds,
+      downloadUrl,
+      sourceUrl: url,
+      imagePattern: /(?:^|\/)(\d{3})\.png$/i,
+      outputSize,
+      onProgress
+    });
+  }
+
+  async _downloadAndConvertArchive({ packageId, title, itemIds, downloadUrl, sourceUrl, imagePattern, outputSize, onProgress }) {
     const response = await axios.get(downloadUrl, {
       responseType: 'arraybuffer',
       timeout: 30000,
@@ -128,7 +241,7 @@ class LineStickerService {
       maxBodyLength: MAX_ARCHIVE_SIZE,
       headers: {
         'User-Agent': USER_AGENT,
-        'Referer': url
+        'Referer': sourceUrl
       }
     });
 
@@ -157,22 +270,17 @@ class LineStickerService {
       });
       const imageEntries = new Map();
       for (const entry of listing.split(/\r?\n/)) {
-        const match = entry.match(/(?:^|\/)(\d+)@2x\.png$/i);
+        const match = entry.match(imagePattern);
         if (match && !imageEntries.has(match[1])) imageEntries.set(match[1], entry);
       }
 
       const imageMagickCommand = await this._getImageMagickCommand();
       const stickerPaths = [];
 
-      for (const [index, sticker] of productInfo.stickers.entries()) {
-        const stickerId = String(sticker.id);
-        if (!/^\d+$/.test(stickerId)) {
-          throw new Error('LINE returned a sticker with an invalid identifier.');
-        }
-
+      for (const [index, stickerId] of itemIds.entries()) {
         const archiveEntry = imageEntries.get(stickerId);
         if (!archiveEntry) {
-          throw new Error(`LINE sticker image ${stickerId} was missing from the pack archive.`);
+          throw new Error(`LINE sticker or emoji image ${stickerId} was missing from the pack archive.`);
         }
 
         const { stdout: image } = await execFile('bsdtar', ['-xOf', archivePath, '--', archiveEntry], {
@@ -183,14 +291,14 @@ class LineStickerService {
         const inputPath = path.join(imageDir, `${stickerId}.png`);
         const outputPath = path.join(stickerDir, `${String(index + 1).padStart(3, '0')}.png`);
         await fs.writeFile(inputPath, image);
-        await this._convertImage(inputPath, outputPath, imageMagickCommand);
+        await this._convertImage(inputPath, outputPath, imageMagickCommand, outputSize);
         stickerPaths.push(outputPath);
-        await onProgress(index + 1, productInfo.stickers.length);
+        await onProgress(index + 1, itemIds.length);
       }
 
       return {
         packageId,
-        title: productInfo.title,
+        title,
         stickerPaths,
         cleanup: () => fs.rm(workDir, { recursive: true, force: true })
       };
@@ -204,4 +312,5 @@ class LineStickerService {
 module.exports = new LineStickerService();
 module.exports.LineStickerService = LineStickerService;
 module.exports.extractPackageId = extractPackageId;
+module.exports.extractEmojiPackageId = extractEmojiPackageId;
 module.exports.getPackTitle = getPackTitle;

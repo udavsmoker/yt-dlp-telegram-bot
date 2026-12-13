@@ -2,7 +2,12 @@ const { Telegraf } = require('telegraf');
 const { message } = require('telegraf/filters');
 const config = require('./config');
 const logger = require('./utils/logger');
-const { loggingMiddleware, errorHandler, rateLimitMiddleware } = require('./middleware');
+const {
+  loggingMiddleware,
+  errorHandler,
+  rateLimitMiddleware,
+  skipStaleUpdatesMiddleware
+} = require('./middleware');
 const { markovLearningMiddleware, markovResponseHandler } = require('./middleware/markov.middleware');
 const { photoLearningMiddleware } = require('./middleware/photo.middleware');
 const { blacklistCheckMiddleware } = require('./middleware/blacklist.middleware');
@@ -66,11 +71,15 @@ bot.use(loggingMiddleware());
 // Blacklist check - must be before commands
 bot.use(blacklistCheckMiddleware());
 
-// Rate limit check - throttle spammers before heavy command handlers
-bot.use(rateLimitMiddleware());
-
+// Learn from all messages before limiting or dropping bot actions.
 bot.use(markovLearningMiddleware);
 bot.use(photoLearningMiddleware);
+
+// Backlogged messages still train Markov but should not trigger delayed bot actions.
+bot.use(skipStaleUpdatesMiddleware());
+
+// Rate limit only updates that actually invoke bot features.
+bot.use(rateLimitMiddleware());
 
 bot.command('start', handleStart);
 bot.command('help', handleHelp);

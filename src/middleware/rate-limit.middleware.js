@@ -1,5 +1,11 @@
 const config = require('../config');
 const logger = require('../utils/logger');
+const {
+  extractUrl,
+  isValidVideoUrl,
+  isLineEmojiUrl,
+  isLineStickerUrl
+} = require('../utils/helpers');
 
 class RateLimiter {
   constructor(options = {}) {
@@ -56,6 +62,54 @@ const downloadLimiter = new RateLimiter({
   max: config.rateLimit?.downloadMaxRequests || 5
 });
 
+const notificationLimiter = new RateLimiter({
+  windowMs: config.rateLimit?.windowMs || 60000,
+  max: 1
+});
+
+function isActionableUpdate(ctx) {
+  if (['callback_query', 'inline_query', 'chosen_inline_result'].includes(ctx.updateType)) {
+    return true;
+  }
+
+  if (ctx.updateType !== 'message') {
+    return false;
+  }
+
+  const message = ctx.message;
+  if (!message || message.via_bot) {
+    return false;
+  }
+
+  const text = message.text;
+  if (!text) {
+    return false;
+  }
+
+  if ((message.entities || []).some(entity => entity.type === 'bot_command' && entity.offset === 0)) {
+    return true;
+  }
+
+  const url = extractUrl(text);
+  if (url && (isValidVideoUrl(url) || isLineStickerUrl(url) || isLineEmojiUrl(url))) {
+    return true;
+  }
+
+  return ctx.chat?.type === 'private' && !text.startsWith('/') && text.trim().length >= 2;
+}
+
+function skipStaleUpdatesMiddleware(maxAgeMs = 60 * 1000) {
+  return async (ctx, next) => {
+    const message = ctx.message || ctx.channelPost;
+    const messageDate = message?.edit_date || message?.date;
+    if (!messageDate || Date.now() - messageDate * 1000 <= maxAgeMs) {
+      return next();
+    }
+
+    logger.info(`Skipping stale ${ctx.updateType} from ${messageDate}`);
+  };
+}
+
 /**
  * Global rate limiting middleware for Telegraf.
  */
@@ -76,17 +130,24 @@ function rateLimitMiddleware() {
     if (config.adminUserId && userId === config.adminUserId) {
       return next();
     }
+    if (!isActionableUpdate(ctx)) {
+      return next();
+    }
 
     const result = globalLimiter.check(String(userId));
     if (result.limited) {
-      logger.warn(`Global rate limit reached for user ${userId}`);
-      try {
-        if (ctx.callbackQuery) {
-          await ctx.answerCbQuery('⚠️ Too many requests. Please wait a moment.', { show_alert: true });
-        } else if (ctx.message) {
-          await ctx.reply('⚠️ You are sending requests too quickly. Please wait a moment.');
+      if (!notificationLimiter.check(String(userId)).limited) {
+        logger.warn(`Global rate limit reached for user ${userId}`);
+        try {
+          if (ctx.callbackQuery) {
+            await ctx.answerCbQuery('⚠️ Too many requests. Please wait a moment.', { show_alert: true });
+          } else if (ctx.message) {
+            await ctx.reply('⚠️ You are sending requests too quickly. Please wait a moment.');
+          }
+        } catch (error) {
+          logger.warn(`Failed to notify rate-limited user ${userId}: ${error.message}`);
         }
-      } catch {}
+      }
       return;
     }
 
@@ -98,5 +159,7 @@ module.exports = {
   RateLimiter,
   rateLimitMiddleware,
   globalLimiter,
-  downloadLimiter
+  downloadLimiter,
+  isActionableUpdate,
+  skipStaleUpdatesMiddleware
 };

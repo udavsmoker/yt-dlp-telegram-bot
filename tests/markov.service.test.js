@@ -1,6 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const markovService = require('../src/services/markov.service');
+const { markovResponseHandler } = require('../src/middleware/markov.middleware');
 
 describe('MarkovService', () => {
   describe('determineResponseType', () => {
@@ -36,6 +37,24 @@ describe('MarkovService', () => {
 
       const should = markovService.shouldRespond(chatId, 'Regular message', 111, 999);
       assert.equal(should, false);
+    });
+  });
+
+  describe('markovResponseHandler', () => {
+    it('should skip responses to forwarded messages', async () => {
+      let nextCalled = false;
+      await markovResponseHandler({
+        message: {
+          text: 'Forwarded message text',
+          forward_origin: { type: 'user' }
+        },
+        from: { id: 123 },
+        chat: { id: -123, type: 'group' }
+      }, async () => {
+        nextCalled = true;
+      });
+
+      assert.equal(nextCalled, true);
     });
   });
 

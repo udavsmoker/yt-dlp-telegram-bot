@@ -44,6 +44,16 @@ async function markovResponseHandler(ctx, next) {
       return next();
     }
 
+    if (
+      ctx.message.forward_origin ||
+      ctx.message.forward_date ||
+      ctx.message.forward_from ||
+      ctx.message.forward_from_chat ||
+      ctx.message.forward_sender_name
+    ) {
+      return next();
+    }
+
     const chatId = ctx.chat.id;
     const chatType = ctx.chat.type;
     

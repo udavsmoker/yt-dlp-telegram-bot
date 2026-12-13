@@ -42,12 +42,18 @@ function errorHandler() {
   };
 }
 
-const { rateLimitMiddleware, downloadLimiter, globalLimiter } = require('./rate-limit.middleware');
+const {
+  rateLimitMiddleware,
+  downloadLimiter,
+  globalLimiter,
+  skipStaleUpdatesMiddleware
+} = require('./rate-limit.middleware');
 
 module.exports = {
   loggingMiddleware,
   errorHandler,
   rateLimitMiddleware,
   downloadLimiter,
-  globalLimiter
+  globalLimiter,
+  skipStaleUpdatesMiddleware
 };

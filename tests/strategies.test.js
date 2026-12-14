@@ -11,7 +11,8 @@ const BlueskyStrategy = require('../src/handlers/download/strategies/bluesky.str
 const PinterestStrategy = require('../src/handlers/download/strategies/pinterest.strategy');
 const SoundCloudStrategy = require('../src/handlers/download/strategies/soundcloud.strategy');
 const GenericStrategy = require('../src/handlers/download/strategies/generic.strategy');
-const { getSenderInfo, buildCaption, truncateTitle, partitionMediaItems, sendMediaToTelegram } = require('../src/handlers/download/common/telegram-sender');
+const logger = require('../src/utils/logger');
+const { getSenderInfo, buildCaption, truncateTitle, partitionMediaItems, sendMediaToTelegram, cleanupMessages } = require('../src/handlers/download/common/telegram-sender');
 
 describe('Download Strategies & Telegram Sender', () => {
   describe('Strategy routing (canHandle)', () => {
@@ -322,6 +323,34 @@ describe('Download Strategies & Telegram Sender', () => {
       const res = await sendMediaToTelegram(mockCtx, mediaItems, 'caption');
       assert.equal(calls, 2);
       assert.equal(res.length, 2);
+    });
+
+    it('should log Telegram errors when deleting the original message fails', async () => {
+      const originalWarn = logger.warn;
+      let warning = '';
+      logger.warn = message => {
+        warning = message;
+      };
+
+      try {
+        await cleanupMessages({
+          chat: { id: -1003850108547 },
+          telegram: {
+            deleteMessage: async (_chatId, messageId) => {
+              if (messageId === 123) {
+                const error = new Error('400: Bad Request: message to delete not found');
+                error.response = { description: 'Bad Request: message to delete not found' };
+                throw error;
+              }
+            }
+          }
+        }, 456, 123);
+
+        assert.match(warning, /message 123 in chat -1003850108547/);
+        assert.match(warning, /message to delete not found/);
+      } finally {
+        logger.warn = originalWarn;
+      }
     });
   });
 });

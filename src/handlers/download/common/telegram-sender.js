@@ -304,8 +304,15 @@ async function cleanupMessages(ctx, statusMessageId, originalMessageId) {
     if (originalMessageId) {
       await ctx.telegram.deleteMessage(ctx.chat.id, originalMessageId);
     }
-  } catch {
-    logger.warn('Could not delete user message (bot might lack delete permissions)');
+  } catch (error) {
+    const description = error.response?.description ||
+      error.response?.data?.description ||
+      error.description ||
+      error.message ||
+      'Unknown Telegram API error';
+    logger.warn(
+      `Could not delete user message ${originalMessageId} in chat ${ctx.chat.id}: ${description}`
+    );
   }
   if (statusMessageId) {
     await ctx.telegram.deleteMessage(ctx.chat.id, statusMessageId).catch(() => {});

@@ -224,12 +224,21 @@ class InstagramService {
       }
 
       logger.info(`Media details: ${imageCount} image(s), ${videoCount} video(s)`);
+      const photoCount = mediaDetails.length - videoCount;
+      let downloadedVideoIndex = 0;
+      let downloadedPhotoIndex = 0;
       
       // Download each media item in order
       for (let i = 0; i < mediaDetails.length; i++) {
         const detail = mediaDetails[i];
         let mediaUrl = detail.url;
         const mediaType = detail.type;
+        const progressMediaType = mediaType === 'video' ? 'video' : 'photo';
+        const mediaIndex = mediaType === 'video'
+          ? ++downloadedVideoIndex
+          : ++downloadedPhotoIndex;
+        const mediaCount = mediaType === 'video' ? videoCount : photoCount;
+        const progressDetails = { mediaType: progressMediaType, mediaIndex, mediaCount };
         
         // For images, rapidcdn (SnapSave proxy) has aggressive Cloudflare cache collisions that serve
         // identical cached responses for all slides. If we have the direct Instagram CDN URL in directUrl,
@@ -243,6 +252,7 @@ class InstagramService {
         
         try {
           if (signal?.aborted) throw new Error('DOWNLOAD_CANCELLED');
+          onProgress?.({ percent: 0, speed: '', eta: '', ...progressDetails });
           let response;
           const makeProgressHandler = () => (progressEvent) => {
             if (onProgress && progressEvent.total) {
@@ -253,7 +263,7 @@ class InstagramService {
                 : speedBytes > 0 ? `${(speedBytes / 1024).toFixed(1)}KiB/s` : '';
               const etaSec = progressEvent.estimated ? Math.round(progressEvent.estimated) : 0;
               const eta = etaSec > 0 ? `${Math.floor(etaSec / 60)}:${String(etaSec % 60).padStart(2, '0')}` : '';
-              onProgress({ percent, speed, eta });
+              onProgress({ percent, speed, eta, ...progressDetails });
             }
           };
 
@@ -344,10 +354,16 @@ class InstagramService {
           if (parsed.streams && parsed.streams[0]) {
             videoWidth = parsed.streams[0].width || undefined;
             videoHeight = parsed.streams[0].height || undefined;
-            videoDurationSecs = parseFloat(parsed.streams[0].duration) || undefined;
+            const streamDuration = Number(parsed.streams[0].duration);
+            videoDurationSecs = Number.isFinite(streamDuration) && streamDuration > 0
+              ? streamDuration
+              : undefined;
           }
           if (!videoDurationSecs && parsed.format && parsed.format.duration) {
-            videoDurationSecs = parseFloat(parsed.format.duration) || undefined;
+            const formatDuration = Number(parsed.format.duration);
+            videoDurationSecs = Number.isFinite(formatDuration) && formatDuration > 0
+              ? formatDuration
+              : undefined;
           }
           if (videoDurationSecs) {
             durationStr = formatDuration(videoDurationSecs);

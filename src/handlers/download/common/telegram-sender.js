@@ -118,20 +118,29 @@ function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function normalizeVideoDuration(duration) {
+  return Number.isFinite(duration) && duration > 0
+    ? Math.round(duration)
+    : undefined;
+}
+
 function buildMediaGroup(items, caption, putCaption, videoMeta) {
-  return items.map((item, index) => ({
-    type: item.type,
-    media: getFileForTelegram(item.path),
-    caption: putCaption && index === 0 ? caption : undefined,
-    parse_mode: putCaption && index === 0 ? 'HTML' : undefined,
-    thumbnail: item.thumbnailPath ? getFileForTelegram(item.thumbnailPath) : undefined,
-    ...(item.type === 'video' ? {
-      supports_streaming: true,
-      width: videoMeta.width,
-      height: videoMeta.height,
-      duration: videoMeta.duration
-    } : {})
-  }));
+  return items.map((item, index) => {
+    const duration = normalizeVideoDuration(videoMeta.duration);
+    return {
+      type: item.type,
+      media: getFileForTelegram(item.path),
+      caption: putCaption && index === 0 ? caption : undefined,
+      parse_mode: putCaption && index === 0 ? 'HTML' : undefined,
+      thumbnail: item.thumbnailPath ? getFileForTelegram(item.thumbnailPath) : undefined,
+      ...(item.type === 'video' ? {
+        supports_streaming: true,
+        width: videoMeta.width,
+        height: videoMeta.height,
+        ...(duration !== undefined ? { duration } : {})
+      } : {})
+    };
+  });
 }
 
 async function sendMediaGroup(ctx, items, caption, putCaption, videoMeta) {
@@ -249,9 +258,10 @@ async function sendMediaToTelegram(ctx, mediaItems, caption, videoMeta = {}) {
           parse_mode: singleCaption ? 'HTML' : undefined,
           supports_streaming: true,
           width: videoMeta.width,
-          height: videoMeta.height,
-          duration: videoMeta.duration
+          height: videoMeta.height
         };
+        const duration = normalizeVideoDuration(videoMeta.duration);
+        if (duration !== undefined) opts.duration = duration;
         if (item.thumbnailPath) opts.thumbnail = getFileForTelegram(item.thumbnailPath);
         const sent = await ctx.replyWithVideo(getFileForTelegram(item.path), opts);
         sentMessages.push(sent);

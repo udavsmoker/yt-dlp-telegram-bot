@@ -149,8 +149,14 @@ class InstagramStrategy extends BaseStrategy {
 
       await queueService.enqueue(async ({ signal }) => {
         const progressReporter = queueService.createProgressReporter(ctx, statusMessage.message_id);
-        const onProgress = ({ percent, speed, eta }) => {
-          progressReporter.update(renderProgressBar(percent, speed, eta));
+        const onProgress = ({ percent, speed, eta, mediaType, mediaIndex, mediaCount }) => {
+          const progressText = renderProgressBar(percent, speed, eta);
+          const mediaLabel = mediaType && mediaIndex && mediaCount
+            ? ` ${mediaType} ${mediaIndex}/${mediaCount}`
+            : '';
+          progressReporter.update(
+            progressText.replace('⬇️ Downloading:', `⬇️ Downloading${mediaLabel}:`)
+          );
         };
 
         try {

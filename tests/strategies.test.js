@@ -1,6 +1,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
+const videoService = require('../src/services/video.service');
+const queueService = require('../src/services/queue.service');
 const BaseStrategy = require('../src/handlers/download/strategies/base.strategy');
 const YouTubeStrategy = require('../src/handlers/download/strategies/youtube.strategy');
 const InstagramStrategy = require('../src/handlers/download/strategies/instagram.strategy');
@@ -62,6 +64,55 @@ describe('Download Strategies & Telegram Sender', () => {
       assert.equal(generic.canHandle('https://twitter.com/user/status/123'), true);
       assert.equal(generic.canHandle('https://reddit.com/r/videos/comments/123'), true);
       assert.equal(generic.canHandle('https://vimeo.com/12345'), true);
+    });
+  });
+
+  describe('Instagram download progress', () => {
+    it('should show the current video number in the download status', async () => {
+      const originalEnqueue = queueService.enqueue;
+      const originalCreateProgressReporter = queueService.createProgressReporter;
+      const originalDownloadInstagramPost = videoService.downloadInstagramPost;
+      const progressUpdates = [];
+
+      queueService.enqueue = async task => task({ signal: new AbortController().signal });
+      queueService.createProgressReporter = () => ({
+        update: text => progressUpdates.push(text),
+        stop: () => {}
+      });
+      videoService.downloadInstagramPost = async (_url, _imgIndex, _options, onProgress) => {
+        onProgress({
+          percent: 35,
+          speed: '1MiB/s',
+          eta: '0:01',
+          mediaType: 'video',
+          mediaIndex: 2,
+          mediaCount: 11
+        });
+        return { type: 'mixed', media: [], imagePaths: [], videoPaths: [], info: {} };
+      };
+
+      try {
+        const strategy = new InstagramStrategy();
+        await strategy.processInstagramDownload(
+          {
+            chat: { id: 123 },
+            from: { id: 456, first_name: 'Test' },
+            telegram: {
+              editMessageText: async () => {},
+              deleteMessage: async () => {}
+            }
+          },
+          'https://www.instagram.com/p/test-carousel/',
+          { message_id: 789 },
+          '@test'
+        );
+
+        assert.ok(progressUpdates.some(text => text.includes('Downloading video 2/11')));
+      } finally {
+        queueService.enqueue = originalEnqueue;
+        queueService.createProgressReporter = originalCreateProgressReporter;
+        videoService.downloadInstagramPost = originalDownloadInstagramPost;
+      }
     });
   });
 
@@ -224,6 +275,28 @@ describe('Download Strategies & Telegram Sender', () => {
             'Photo media must use the local Bot API file:// protocol');
         }
       }
+    });
+
+    it('should send only finite integer durations for video albums', async () => {
+      const sentGroups = [];
+      const mockCtx = {
+        chat: { id: 123 },
+        from: { id: 456 },
+        replyWithMediaGroup: async (group) => {
+          sentGroups.push(group);
+          return group.map((_, i) => ({ message_id: 200 + i }));
+        }
+      };
+      const videos = [
+        { type: 'video', path: '/fake/1.mp4' },
+        { type: 'video', path: '/fake/2.mp4' }
+      ];
+
+      await sendMediaToTelegram(mockCtx, videos, 'caption', { duration: 1.6 });
+      assert.deepEqual(sentGroups[0].map(item => item.duration), [2, 2]);
+
+      await sendMediaToTelegram(mockCtx, videos, 'caption', { duration: Infinity });
+      assert.ok(sentGroups[1].every(item => !Object.hasOwn(item, 'duration')));
     });
 
     it('should retry a media group after a socket hang up', async () => {

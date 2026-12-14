@@ -5,7 +5,7 @@ const logger = require('../utils/logger');
 class PhotoDatabaseService {
   constructor() {
     this.db = null;
-    this.maxPhotosPerChat = 100;
+    this.maxPhotosPerChat = 1000;
   }
 
   init() {

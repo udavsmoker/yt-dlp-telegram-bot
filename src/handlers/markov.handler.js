@@ -1,4 +1,5 @@
 const markovDb = require('../services/markov-database.service');
+const markovService = require('../services/markov.service');
 const settingsService = require('../services/settings.service');
 const logger = require('../utils/logger');
 
@@ -143,8 +144,8 @@ async function handleSetSassiness(ctx) {
       return ctx.reply(
         `Current sassiness: ${settings.sassiness}/100\n\n` +
         `Usage: /setsassiness <0-100>\n` +
-        `Lower = Calm and neutral\n` +
-        `Higher = More emotional and expressive!`
+        `Lower = Straight-faced replies\n` +
+        `Higher = More chat-sourced phrases (profanity preferred)`
       );
     }
 
@@ -156,10 +157,10 @@ async function handleSetSassiness(ctx) {
     markovDb.updatePersonalitySetting(ctx.chat.id, 'sassiness', value);
     
     let description = '';
-    if (value <= 25) description = ' (Calm 😐)';
-    else if (value <= 50) description = ' (Neutral 🙂)';
-    else if (value <= 75) description = ' (Sassy 😏)';
-    else description = ' (Very sassy! 🔥)';
+    if (value <= 25) description = ' (Straight-faced 😐)';
+    else if (value <= 50) description = ' (Occasional chat phrases 🙂)';
+    else if (value <= 75) description = ' (Profanity preferred 😏)';
+    else description = ' (Maximum chat phrases 🌀)';
 
     await ctx.reply(`✅ Sassiness set to ${value}/100${description}`);
     logger.info(`Sassiness set to ${value} for chat ${ctx.chat.id}`);
@@ -194,7 +195,7 @@ ${messageCount < 20 ? '⚠️ Need at least 20 messages to start responding\n' :
 • Laziness: ${settings.laziness}/100 (${triggerPercentage}% base chance)
 • Coherence: ${settings.coherence}/100
 • Sassiness: ${settings.sassiness}/100
-• Markov Order: ${settings.markov_order}
+• Markov Order: ${markovService.getMarkovStateSize(settings, messageCount)} (auto-adjusted)
 • Silence Trigger: ${settings.silence_minutes} minutes
 
 💡 **Tip:** Higher laziness = responds less often

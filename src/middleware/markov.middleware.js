@@ -99,7 +99,13 @@ async function markovResponseHandler(ctx, next) {
         try {
           logger.info(`Sending random Markov demotivator to chat ${chatId}`);
           await ctx.sendChatAction('upload_photo');
-          demotivateResult = await demotivatorService.generateDemotivator(chatId, null, ctx.telegram, response);
+          const demotivatorText = markovService.formatDemotivatorText(response, chatId);
+          demotivateResult = await demotivatorService.generateDemotivator(
+            chatId,
+            null,
+            ctx.telegram,
+            demotivatorText
+          );
           const sent = await ctx.replyWithPhoto(getFileForTelegram(demotivateResult.filePath));
           if (sent) {
             undoService.record(chatId, [sent.message_id], botUserId);

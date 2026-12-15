@@ -1,4 +1,4 @@
-const { igdl } = require('btch-downloader');
+const btchDownloader = require('btch-downloader');
 const fs = require('fs').promises;
 const path = require('path');
 const { promisify } = require('util');
@@ -79,7 +79,7 @@ class InstagramService {
           if (attempt > 1) {
             logger.info(`Retrying btch-downloader (attempt ${attempt}/${maxRetries}): ${targetUrl}`);
           }
-          const btchResult = await igdl(targetUrl);
+          const btchResult = await btchDownloader.igdl(targetUrl);
           
           if (btchResult && btchResult.status && Array.isArray(btchResult.result)) {
             validItems = btchResult.result.filter(item => item && item.url);
@@ -99,7 +99,7 @@ class InstagramService {
       
       if (validItems.length === 0) {
         logger.warn(`btch-downloader returned no valid media URLs for ${cleanUrlStr} after ${maxRetries} attempts`);
-        const isReel = url.includes('/reel/') || url.includes('/reels/');
+        const isReel = /\/reels?\//i.test(url);
 
         // For non-reel posts (likely photo posts), try oEmbed thumbnail fallback
         // before falling back to yt-dlp (which cannot handle photo-only posts)
@@ -162,7 +162,7 @@ class InstagramService {
       let videoCount = 0;
 
       // Check if it's a reel
-      const isReel = url.includes('/reel/');
+      const isReel = /\/reels?\//i.test(url);
 
       // Map details and check types
       const mediaDetails = uniqueItems.map((item) => {
@@ -329,6 +329,10 @@ class InstagramService {
       }
 
       if (downloadedMedia.length === 0) {
+        if (isReel) {
+          logger.warn('Instagram Reel direct download failed; falling back to yt-dlp');
+          return { type: 'video', shouldFallback: true, isPhotoPostCandidate: false };
+        }
         throw new Error('Failed to download any media from the post');
       }
 

@@ -36,8 +36,14 @@ class GenericStrategy extends BaseStrategy {
 
       await queueService.enqueue(async ({ signal }) => {
         const progressReporter = queueService.createProgressReporter(ctx, statusMessage.message_id);
-        const onProgress = ({ percent, speed, eta }) => {
-          progressReporter.update(renderProgressBar(percent, speed, eta));
+        const onProgress = ({ percent, speed, eta, mediaType, mediaIndex, mediaCount }) => {
+          const progressText = renderProgressBar(percent, speed, eta);
+          const mediaLabel = mediaType && mediaIndex && mediaCount
+            ? ` ${mediaType} ${mediaIndex}/${mediaCount}`
+            : '';
+          progressReporter.update(
+            progressText.replace('⬇️ Downloading:', `⬇️ Downloading${mediaLabel}:`)
+          );
         };
 
         try {
@@ -54,20 +60,25 @@ class GenericStrategy extends BaseStrategy {
           // Handle image/slideshow responses from generic extractors
           if (result.type === 'slideshow' || result.type === 'image') {
             const sender = getSenderInfo(ctx);
-            if (result.imagePaths) filesToCleanup.push(...result.imagePaths);
+            const mediaItems = Array.isArray(result.media) && result.media.length > 0
+              ? result.media
+              : (result.imagePaths || []).map(p => ({ type: 'photo', path: p }));
+            for (const item of mediaItems) {
+              if (item.path) filesToCleanup.push(item.path);
+              if (item.thumbnailPath) filesToCleanup.push(item.thumbnailPath);
+            }
 
-            logger.info(`Slideshow/Images downloaded: ${(result.imagePaths || []).length} images`);
+            logger.info(`Slideshow/Images downloaded: ${mediaItems.length} media item(s)`);
 
             await ctx.telegram.editMessageText(
               ctx.chat.id,
               statusMessage.message_id,
               null,
-              '📤 Uploading photos to Telegram...'
+              '📤 Uploading media to Telegram...'
             );
 
-            if (result.imagePaths && result.imagePaths.length > 0) {
+            if (mediaItems.length > 0) {
               const caption = buildCaption(sender, url, result.info || {});
-              const mediaItems = result.imagePaths.map(p => ({ type: 'photo', path: p }));
               await sendMediaToTelegram(ctx, mediaItems, caption);
             }
 

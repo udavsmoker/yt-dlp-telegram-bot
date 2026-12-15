@@ -29,6 +29,114 @@ class VideoService {
     this.ytdlpPath = 'yt-dlp';
   }
 
+  getTwitterMediaItems(tweet) {
+    const media = tweet?.media;
+    if (!media) return [];
+
+    const source = Array.isArray(media.all) && media.all.length > 0
+      ? media.all
+      : [
+          ...(Array.isArray(media.photos) ? media.photos : []),
+          ...(Array.isArray(media.videos) ? media.videos : [])
+        ];
+    const seen = new Set();
+
+    return source.flatMap(item => {
+      if (!item || typeof item !== 'object') return [];
+
+      const variants = [
+        ...(Array.isArray(item.variants) ? item.variants : []),
+        ...(Array.isArray(item.formats) ? item.formats : [])
+      ]
+        .filter(variant => variant?.url && /video\/mp4/i.test(variant.content_type || variant.format || ''))
+        .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      const url = item.url && !/\.m3u8(?:[?#]|$)/i.test(item.url)
+        ? item.url
+        : variants[0]?.url || item.url;
+      if (!url) return [];
+
+      const itemType = String(item.type || '').toLowerCase();
+      const isPhoto = itemType === 'photo' ||
+        (!itemType && /pbs\.twimg\.com\/media\/|\.jpe?g(?:[?#]|$)|\.png(?:[?#]|$)/i.test(url));
+      if (!isPhoto && !['video', 'gif'].includes(itemType) && !/\.mp4(?:[?#]|$)/i.test(url)) {
+        return [];
+      }
+
+      const key = item.id || url;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ type: isPhoto ? 'photo' : 'video', url }];
+    });
+  }
+
+  async downloadTwitterMediaItems(mediaItems, options = {}, onProgress = null) {
+    const downloaded = [];
+    const maxSizeBytes = config.download.maxFileSizeMB * 1024 * 1024;
+    await ensureDir(config.download.tempDir);
+
+    for (let index = 0; index < mediaItems.length; index++) {
+      const item = mediaItems[index];
+      if (options.signal?.aborted) throw new Error('DOWNLOAD_CANCELLED');
+
+      onProgress?.({
+        percent: 0,
+        speed: '',
+        eta: '',
+        mediaType: item.type === 'video' ? 'video' : 'photo',
+        mediaIndex: index + 1,
+        mediaCount: mediaItems.length
+      });
+
+      const ext = item.type === 'video' ? 'mp4' : 'jpg';
+      const mediaPath = path.join(
+        config.download.tempDir,
+        generateFilename(`twitter_${item.type}_${index + 1}`, ext)
+      );
+
+      try {
+        let response;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            response = await axios.get(item.url, {
+              responseType: 'arraybuffer',
+              timeout: 30000,
+              signal: options.signal,
+              maxContentLength: maxSizeBytes,
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Referer': 'https://x.com/'
+              }
+            });
+            break;
+          } catch (error) {
+            const retryable = !error.response ||
+              error.response.status === 429 ||
+              error.response.status >= 500;
+            if (attempt === 2 || !retryable) throw error;
+            logger.warn(`Retrying Twitter ${item.type} ${index + 1}/${mediaItems.length}: ${error.message}`);
+          }
+        }
+        const data = Buffer.isBuffer(response.data)
+          ? response.data
+          : Buffer.from(response.data);
+        if (data.length === 0) throw new Error('Empty media response');
+        if (data.length > maxSizeBytes) throw new Error('Media exceeds the configured size limit');
+
+        await fs.writeFile(mediaPath, data);
+        downloaded.push({ type: item.type, path: mediaPath });
+        logger.info(`Downloaded Twitter ${item.type} ${index + 1}/${mediaItems.length}`);
+      } catch (error) {
+        await fs.unlink(mediaPath).catch(() => {});
+        if (options.signal?.aborted || error.name === 'AbortError' || error.name === 'CanceledError') {
+          throw new Error('DOWNLOAD_CANCELLED');
+        }
+        logger.warn(`Failed to download Twitter ${item.type} ${index + 1}/${mediaItems.length}: ${error.message}`);
+      }
+    }
+
+    return downloaded;
+  }
+
   async download(url, options = {}, onProgress = null) {
     if (typeof options === 'function') {
       onProgress = options;
@@ -73,12 +181,37 @@ class VideoService {
         // Twitter API workaround
         const isTwitter = host === 'twitter.com' || host === 'x.com' || host === 'vxtwitter.com' || host === 'fxtwitter.com' || host === 'fixupx.com';
         if (isTwitter) {
-          const match = url.match(/(?:\/status\/|\/post\/)([0-9]+)/);
+          const match = url.match(/(?:\/status\/|\/post\/|\/i\/status\/)([0-9]+)/);
           if (match) {
+             let tweet = null;
+             let lastApiError = null;
+             for (let attempt = 1; attempt <= 2 && !tweet; attempt++) {
+               try {
+                 const res = await axios.get(`https://api.fxtwitter.com/status/${match[1]}`, {
+                   timeout: 20000,
+                   signal: options.signal,
+                   headers: {
+                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                     Accept: 'application/json'
+                   }
+                 });
+                 tweet = res.data?.tweet || null;
+               } catch (txError) {
+                 if (options.signal?.aborted) throw new Error('DOWNLOAD_CANCELLED');
+                 lastApiError = txError;
+                 const retryable = !txError.response ||
+                   txError.response.status === 429 ||
+                   txError.response.status >= 500;
+                 if (attempt === 2 || !retryable) break;
+                 logger.warn(`FxTwitter request failed (attempt ${attempt}/2): ${txError.message}`);
+               }
+             }
+             if (!tweet && lastApiError) {
+               logger.warn(`Failed to resolve via fxtwitter API: ${lastApiError.message}`);
+             }
+
              try {
-               const res = await axios.get(`https://api.fxtwitter.com/status/${match[1]}`, { timeout: 10000 });
-               if (res.data && res.data.tweet) {
-                 const tweet = res.data.tweet;
+               if (tweet) {
                  const authorName = tweet.author?.name ? tweet.author.name.trim() : '';
                  const screenName = tweet.author?.screen_name ? tweet.author.screen_name.trim() : '';
                  let authorDisplay = 'Twitter User';
@@ -98,49 +231,37 @@ class VideoService {
                    platform: 'Twitter/X'
                  };
 
-                 if (tweet.media && tweet.media.videos && tweet.media.videos.length > 0) {
-                   url = tweet.media.videos[0].url;
-                   logger.info(`Resolved Twitter video URL via fxtwitter: ${url}`);
-                 } else if (tweet.media && tweet.media.all && tweet.media.all.length > 0) {
-                   const vid = tweet.media.all.find(m => m.type === 'video' || m.type === 'gif');
-                   if (vid) {
-                     url = vid.url;
-                     logger.info(`Resolved Twitter video URL via fxtwitter 'all': ${url}`);
-                   } else {
-                     const photos = tweet.media.all.filter(m => m.type === 'photo');
-                     if (photos.length > 0) {
-                       logger.info(`Found ${photos.length} photos in Twitter post, downloading...`);
-                       const imagePaths = [];
-                       for (let i = 0; i < photos.length; i++) {
-                         const photoUrl = photos[i].url;
-                         const imageFilename = generateFilename(`twitter_photo_${i}`, 'jpg');
-                         const imagePath = path.join(config.download.tempDir, imageFilename);
-                         const photoRes = await axios.get(photoUrl, { responseType: 'arraybuffer', timeout: 30000 });
-                         await fs.writeFile(imagePath, photoRes.data);
-                         imagePaths.push(imagePath);
+                 const twitterMediaItems = this.getTwitterMediaItems(tweet);
+                 if (twitterMediaItems.length > 1 ||
+                     (twitterMediaItems.length === 1 && twitterMediaItems[0].type === 'photo')) {
+                   logger.info(`Found ${twitterMediaItems.length} Twitter media item(s), downloading all`);
+                   const media = await this.downloadTwitterMediaItems(
+                     twitterMediaItems,
+                     options,
+                     onProgress
+                   );
+                   if (media.length > 0) {
+                     return {
+                       type: 'slideshow',
+                       media,
+                       info: {
+                         author: authorDisplay,
+                         platform: 'Twitter/X',
+                         title: tweetText || null
                        }
-                       return {
-                         type: 'slideshow',
-                         imagePaths,
-                         info: {
-                           author: authorDisplay,
-                           platform: 'Twitter/X',
-                           title: tweetText || null
-                         }
-                       };
-                     } else {
-                       throw new Error('NO_MEDIA_IN_TWEET');
-                     }
+                     };
                    }
+                   logger.warn('Could not download Twitter media from FxTwitter; falling back to yt-dlp');
+                 } else if (twitterMediaItems.length === 1) {
+                   url = twitterMediaItems[0].url;
+                   logger.info(`Resolved Twitter video URL via fxtwitter: ${url}`);
                  } else {
-                   throw new Error('NO_MEDIA_IN_TWEET');
+                   logger.warn('FxTwitter returned no usable media; falling back to yt-dlp');
                  }
                }
              } catch (txError) {
+               if (options.signal?.aborted) throw new Error('DOWNLOAD_CANCELLED');
                logger.warn(`Failed to resolve via fxtwitter API: ${txError.message}`);
-               if (txError.message === 'NO_MEDIA_IN_TWEET') {
-                 throw new Error('No media could be found in this tweet');
-               }
              }
           }
         }

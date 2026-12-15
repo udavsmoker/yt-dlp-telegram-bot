@@ -117,6 +117,69 @@ describe('Download Strategies & Telegram Sender', () => {
     });
   });
 
+  describe('Generic multi-item media', () => {
+    it('sends every downloaded video from a carousel as one media group', async () => {
+      const originalEnqueue = queueService.enqueue;
+      const originalCreateProgressReporter = queueService.createProgressReporter;
+      const originalDownload = videoService.download;
+      const sentGroups = [];
+      const progressUpdates = [];
+      const media = [1, 2, 3].map(index => ({
+        type: 'video',
+        path: `/fake/twitter-gif-${index}.mp4`
+      }));
+
+      queueService.enqueue = async task => task({ signal: new AbortController().signal });
+      queueService.createProgressReporter = () => ({
+        update: text => progressUpdates.push(text),
+        stop: () => {}
+      });
+      videoService.download = async (_url, _options, onProgress) => {
+        onProgress({
+          percent: 0,
+          speed: '',
+          eta: '',
+          mediaType: 'video',
+          mediaIndex: 1,
+          mediaCount: 3
+        });
+        return {
+          type: 'slideshow',
+          media,
+          info: { title: 'X carousel', author: 'test', platform: 'Twitter/X' }
+        };
+      };
+
+      try {
+        await new GenericStrategy().handle({
+          chat: { id: 123 },
+          from: { id: 456, first_name: 'Test' },
+          telegram: {
+            editMessageText: async () => {},
+            deleteMessage: async () => {}
+          },
+          replyWithMediaGroup: async group => {
+            sentGroups.push(group);
+            return group.map((_, index) => ({ message_id: index + 10 }));
+          }
+        }, {
+          url: 'https://x.com/i/status/12345',
+          userInfo: '@test',
+          originalMessageId: 1,
+          statusMessage: { message_id: 2 }
+        });
+
+        assert.equal(sentGroups.length, 1);
+        assert.deepEqual(sentGroups[0].map(item => item.type), ['video', 'video', 'video']);
+        assert.ok(progressUpdates.some(text => text.includes('Downloading video 1/3')));
+      } finally {
+        queueService.enqueue = originalEnqueue;
+        queueService.createProgressReporter = originalCreateProgressReporter;
+        videoService.download = originalDownload;
+      }
+    });
+  });
+
   describe('BaseStrategy error handling', () => {
     const base = new BaseStrategy('TestStrategy');
 

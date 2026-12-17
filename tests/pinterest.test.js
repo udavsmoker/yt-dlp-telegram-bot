@@ -4,6 +4,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const os = require('os');
 const axios = require('axios');
+const { Readable } = require('stream');
 
 const { PinterestService } = require('../src/services/pinterest.service');
 const PinterestStrategy = require('../src/handlers/download/strategies/pinterest.strategy');
@@ -63,6 +64,73 @@ describe('PinterestService & PinterestStrategy', () => {
       assert.equal(candidates[0].formatId, 'V_EXP7');
       assert.equal(candidates[1].formatId, 'V_EXP6');
       assert.equal(candidates[2].formatId, 'V_EXP3');
+    });
+  });
+
+  describe('Pinterest video integrity and inline delivery', () => {
+    it('recovers the pin ID when pin.it redirects through Pinterest login', async () => {
+      const svc = new PinterestService();
+      const originalGet = axios.get;
+      axios.get = async () => ({
+        data: Readable.from([]),
+        request: {
+          res: {
+            responseUrl: 'https://www.pinterest.com/login/?next=%2Fpin%2F123456789%2Fsent%2F'
+          }
+        }
+      });
+
+      try {
+        const resolvedUrl = await svc.resolveUrl('https://pin.it/example');
+        assert.equal(resolvedUrl, 'https://www.pinterest.com/pin/123456789/sent/');
+        assert.equal(svc.extractPinId(resolvedUrl), '123456789');
+        assert.equal(
+          svc.extractPinId('https://www.pinterest.com/login/?next=%2Fpin%2F123456789%2F'),
+          '123456789'
+        );
+      } finally {
+        axios.get = originalGet;
+      }
+    });
+
+    it('rejects a direct video response that ends before its Content-Length', async () => {
+      const svc = new PinterestService();
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pin-truncated-test-'));
+      const originalTempDir = config.download.tempDir;
+      const originalGet = axios.get;
+      config.download.tempDir = tmpDir;
+      axios.get = async () => ({
+        headers: { 'content-length': '100' },
+        data: Readable.from([Buffer.from('truncated')])
+      });
+
+      try {
+        await assert.rejects(
+          svc._downloadDirectMp4(
+            { url: 'https://v1.pinimg.com/video.mp4', durationSec: 10 },
+            { title: 'Test' }
+          ),
+          /Incomplete Pinterest video download/
+        );
+        assert.deepEqual(await fs.readdir(tmpDir), []);
+      } finally {
+        axios.get = originalGet;
+        config.download.tempDir = originalTempDir;
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it('rejects a video whose probed duration is substantially shorter than Pinterest metadata', () => {
+      const svc = new PinterestService();
+      assert.throws(
+        () => svc.assertCompleteVideoDuration(12, 20),
+        /Incomplete Pinterest video \(12\.0s of 20s\)/
+      );
+      assert.doesNotThrow(() => svc.assertCompleteVideoDuration(19, 20));
+      assert.throws(
+        () => svc.assertCompleteVideoDuration(0, 20),
+        /Could not verify the downloaded Pinterest video duration/
+      );
     });
   });
 
@@ -203,6 +271,148 @@ describe('PinterestService & PinterestStrategy', () => {
   });
 
   describe('Pinterest inline multi-item behavior', () => {
+    it('falls back to yt-dlp when Pinterest inline video validation fails', async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pin-inline-fallback-test-'));
+      const videoPath = path.join(tmpDir, 'pin.mp4');
+      await fs.writeFile(videoPath, Buffer.from('fake video'));
+      const originalPinterestDownload = videoService.downloadPinterestPost;
+      const originalDownload = videoService.download;
+      const originalCacheSet = cacheService.set;
+      const sourceUrl = 'https://www.pinterest.com/pin/123456789/';
+      const token = inlineService.createShortLink(sourceUrl);
+      let fallbackUrl;
+      let editedInlineMedia;
+      let completeInlineEdit;
+      const inlineEdit = new Promise(resolve => {
+        completeInlineEdit = resolve;
+      });
+
+      videoService.downloadPinterestPost = async () => {
+        throw new Error('Incomplete Pinterest video (2.0s of 19s)');
+      };
+      videoService.download = async url => {
+        fallbackUrl = url;
+        return {
+          type: 'video',
+          filePath: videoPath,
+          width: 720,
+          height: 1280,
+          duration: 19,
+          fileSize: 1024,
+          info: { title: 'Test video', author: 'Creator', platform: 'Pinterest' }
+        };
+      };
+      cacheService.set = () => {};
+
+      const mockCtx = {
+        callbackQuery: {
+          data: `inline_dl:pin_${token}`,
+          inline_message_id: `inline-pin-fallback-${Date.now()}`
+        },
+        from: { id: 123 },
+        answerCbQuery: async () => {},
+        telegram: {
+          editMessageReplyMarkup: async () => {},
+          sendVideo: async () => ({
+            message_id: 1,
+            video: { file_id: 'pinterest-inline-fallback-video' }
+          }),
+          editMessageMedia: async (_chatId, _messageId, _inlineMessageId, media) => {
+            editedInlineMedia = media;
+            completeInlineEdit();
+          },
+          deleteMessage: async () => {}
+        }
+      };
+
+      try {
+        await handleInlineDownloadCallback(mockCtx);
+        const timeout = new Promise(resolve => {
+          const timer = setTimeout(() => resolve('timeout'), 1500);
+          timer.unref();
+        });
+        await Promise.race([inlineEdit, timeout]);
+
+        assert.equal(fallbackUrl, sourceUrl);
+        assert.equal(editedInlineMedia.type, 'video');
+        assert.equal(editedInlineMedia.media, 'pinterest-inline-fallback-video');
+      } finally {
+        videoService.downloadPinterestPost = originalPinterestDownload;
+        videoService.download = originalDownload;
+        cacheService.set = originalCacheSet;
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it('uploads Pinterest inline videos as streamable video with duration metadata', async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pin-inline-video-test-'));
+      const videoPath = path.join(tmpDir, 'pin.mp4');
+      await fs.writeFile(videoPath, Buffer.from('fake video'));
+      const originalDownload = videoService.downloadPinterestPost;
+      const originalCacheSet = cacheService.set;
+      const sourceUrl = 'https://www.pinterest.com/pin/123456789/';
+      const token = inlineService.createShortLink(sourceUrl);
+      let uploadOptions;
+      let editedInlineMedia;
+      let completeInlineEdit;
+      const inlineEdit = new Promise(resolve => {
+        completeInlineEdit = resolve;
+      });
+
+      videoService.downloadPinterestPost = async () => ({
+        type: 'video',
+        filePath: videoPath,
+        resolvedUrl: sourceUrl,
+        width: 720,
+        height: 1280,
+        duration: 20,
+        fileSize: 1024,
+        info: { title: 'Test video', author: 'Creator', platform: 'Pinterest' }
+      });
+      cacheService.set = () => {};
+
+      const mockCtx = {
+        callbackQuery: {
+          data: `inline_dl:pin_${token}`,
+          inline_message_id: `inline-pin-video-${Date.now()}`
+        },
+        from: { id: 123 },
+        answerCbQuery: async () => {},
+        telegram: {
+          editMessageReplyMarkup: async () => {},
+          sendVideo: async (_chatId, _video, options) => {
+            uploadOptions = options;
+            return { message_id: 1, video: { file_id: 'pinterest-inline-video' } };
+          },
+          editMessageMedia: async (_chatId, _messageId, _inlineMessageId, media) => {
+            editedInlineMedia = media;
+            completeInlineEdit();
+          },
+          deleteMessage: async () => {}
+        }
+      };
+
+      try {
+        await handleInlineDownloadCallback(mockCtx);
+        const timeout = new Promise(resolve => {
+          const timer = setTimeout(() => resolve('timeout'), 1500);
+          timer.unref();
+        });
+        await Promise.race([inlineEdit, timeout]);
+
+        assert.equal(uploadOptions.supports_streaming, true);
+        assert.equal(uploadOptions.duration, 20);
+        assert.equal(uploadOptions.width, 720);
+        assert.equal(uploadOptions.height, 1280);
+        assert.equal(editedInlineMedia.type, 'video');
+        assert.equal(editedInlineMedia.media, 'pinterest-inline-video');
+      } finally {
+        videoService.downloadPinterestPost = originalDownload;
+        cacheService.set = originalCacheSet;
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it('should direct multi-item pins to the full-download flow instead of sending only one item', async () => {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pin-inline-test-'));
       const imagePaths = await Promise.all([0, 1].map(async index => {

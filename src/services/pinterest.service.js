@@ -3,6 +3,7 @@ const fsSync = require('fs');
 const path = require('path');
 const { promisify } = require('util');
 const { execFile: execFileCb, spawn } = require('child_process');
+const { pipeline } = require('stream/promises');
 const execFile = promisify(execFileCb);
 const axios = require('axios');
 const config = require('../config');
@@ -21,6 +22,22 @@ const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const PIN_RESOURCE_URL = 'https://www.pinterest.com/resource/PinResource/get/';
 
 class PinterestService {
+  assertCompleteVideoDuration(actualDuration, expectedDuration) {
+    const expected = Number(expectedDuration) || 0;
+    const actual = Number(actualDuration) || 0;
+    if (expected <= 0) return;
+    if (actual <= 0) {
+      throw new Error('Could not verify the downloaded Pinterest video duration');
+    }
+
+    const tolerance = Math.max(1.5, expected * 0.1);
+    if (actual + tolerance < expected) {
+      throw new Error(
+        `Incomplete Pinterest video (${actual.toFixed(1)}s of ${expected}s)`
+      );
+    }
+  }
+
   isPinterestUrl(url) {
     return isPinterestUrl(url);
   }
@@ -40,6 +57,13 @@ class PinterestService {
 
       const alphaMatch = parsed.pathname.match(/\/pin\/([a-zA-Z0-9_-]+)(?:\/|$)/);
       if (alphaMatch && alphaMatch[1] !== 'sent') return alphaMatch[1];
+
+      const redirectTarget = parsed.searchParams.get('next') || parsed.searchParams.get('url');
+      if (redirectTarget) {
+        const nestedTarget = new URL(redirectTarget, 'https://www.pinterest.com');
+        const nestedMatch = nestedTarget.pathname.match(/\/pin\/(?:[^/]+--)?(\d+)(?:\/|$)/);
+        if (nestedMatch) return nestedMatch[1];
+      }
 
       return null;
     } catch {
@@ -82,6 +106,18 @@ class PinterestService {
       if (response.data && typeof response.data.destroy === 'function') {
         response.data.destroy();
       }
+      try {
+        const resolvedUrl = new URL(resolved);
+        if (/\/login\/?$/i.test(resolvedUrl.pathname)) {
+          const redirectTarget = resolvedUrl.searchParams.get('next') || resolvedUrl.searchParams.get('url');
+          if (redirectTarget) {
+            const target = new URL(redirectTarget, 'https://www.pinterest.com');
+            if (/\/pin\//i.test(target.pathname)) {
+              return `https://www.pinterest.com${target.pathname}`;
+            }
+          }
+        }
+      } catch {}
       return resolved;
     } catch (error) {
       if (options.signal?.aborted || error.name === 'AbortError' || error.code === 'ERR_ABORTED') {
@@ -532,7 +568,10 @@ class PinterestService {
             media.push({
               type: 'video',
               path: vidRes.filePath,
-              thumbnailPath: vidRes.thumbnailPath || undefined
+              thumbnailPath: vidRes.thumbnailPath || undefined,
+              width: vidRes.width,
+              height: vidRes.height,
+              duration: vidRes.duration
             });
             totalBytes += vidRes.fileSize || 0;
           } else {
@@ -627,59 +666,31 @@ class PinterestService {
       const writer = fsSync.createWriteStream(videoPath);
       let downloadedBytes = 0;
       const startTime = Date.now();
-
-      await new Promise((resolve, reject) => {
-        let cleanupAbort = null;
-        if (signal) {
-          if (signal.aborted) {
-            response.data.destroy();
-            writer.destroy();
-            return reject(new Error('DOWNLOAD_CANCELLED'));
-          }
-          const onAbort = () => {
-            response.data.destroy();
-            writer.destroy();
-            reject(new Error('DOWNLOAD_CANCELLED'));
-          };
-          signal.addEventListener('abort', onAbort, { once: true });
-          cleanupAbort = () => signal.removeEventListener('abort', onAbort);
+      response.data.on('data', chunk => {
+        downloadedBytes += chunk.length;
+        if (downloadedBytes > maxSize) {
+          response.data.destroy(new Error('Video exceeds maximum file size during download'));
+          return;
         }
-
-        const onFinish = () => {
-          if (cleanupAbort) cleanupAbort();
-          resolve();
-        };
-        const onError = (err) => {
-          if (cleanupAbort) cleanupAbort();
-          reject(err);
-        };
-
-        response.data.on('data', (chunk) => {
-          downloadedBytes += chunk.length;
-          if (onProgress && contentLength > 0) {
-            const percent = Math.min(100, (downloadedBytes / contentLength) * 100);
-            const elapsedSec = (Date.now() - startTime) / 1000;
-            const speedBytes = elapsedSec > 0 ? downloadedBytes / elapsedSec : 0;
-            const speed = speedBytes > 1024 * 1024
-              ? `${(speedBytes / (1024 * 1024)).toFixed(2)}MiB/s`
-              : `${(speedBytes / 1024).toFixed(1)}KiB/s`;
-            const remBytes = Math.max(0, contentLength - downloadedBytes);
-            const etaSec = speedBytes > 0 ? Math.round(remBytes / speedBytes) : 0;
-            const eta = `${Math.floor(etaSec / 60)}:${String(etaSec % 60).padStart(2, '0')}`;
-            onProgress({ percent, speed, eta });
-          }
-          if (downloadedBytes > maxSize) {
-            response.data.destroy();
-            writer.destroy();
-            onError(new Error('Video exceeds maximum file size during download'));
-          }
-        });
-
-        response.data.pipe(writer);
-        writer.on('finish', onFinish);
-        writer.on('error', onError);
-        response.data.on('error', onError);
+        if (onProgress && contentLength > 0) {
+          const percent = Math.min(100, (downloadedBytes / contentLength) * 100);
+          const elapsedSec = (Date.now() - startTime) / 1000;
+          const speedBytes = elapsedSec > 0 ? downloadedBytes / elapsedSec : 0;
+          const speed = speedBytes > 1024 * 1024
+            ? `${(speedBytes / (1024 * 1024)).toFixed(2)}MiB/s`
+            : `${(speedBytes / 1024).toFixed(1)}KiB/s`;
+          const remBytes = Math.max(0, contentLength - downloadedBytes);
+          const etaSec = speedBytes > 0 ? Math.round(remBytes / speedBytes) : 0;
+          const eta = `${Math.floor(etaSec / 60)}:${String(etaSec % 60).padStart(2, '0')}`;
+          onProgress({ percent, speed, eta });
+        }
       });
+      await pipeline(response.data, writer, ...(signal ? [{ signal }] : []));
+      if (contentLength > 0 && downloadedBytes !== contentLength) {
+        throw new Error(
+          `Incomplete Pinterest video download (${downloadedBytes}/${contentLength} bytes)`
+        );
+      }
 
       return await this._finalizeVideoFile(videoPath, candidate, metadata, options);
     } catch (err) {
@@ -810,8 +821,8 @@ class PinterestService {
 
     let width = candidate.width || 720;
     let height = candidate.height || 1280;
-    let durationSeconds = candidate.durationSec || 0;
-
+    let durationSeconds = 0;
+    let probe;
     try {
       const { stdout: probeOut } = await execFile('ffprobe', [
         '-v', 'error',
@@ -821,20 +832,29 @@ class PinterestService {
         videoPath
       ], { encoding: 'utf8', timeout: 10000, signal });
 
-      const probe = JSON.parse(probeOut);
-      if (probe.streams?.[0]) {
-        width = probe.streams[0].width || width;
-        height = probe.streams[0].height || height;
-        const streamDur = parseFloat(probe.streams[0].duration);
-        if (!isNaN(streamDur) && streamDur > 0) durationSeconds = Math.floor(streamDur);
-      }
-      if (!durationSeconds && probe.format?.duration) {
-        const fmtDur = parseFloat(probe.format.duration);
-        if (!isNaN(fmtDur) && fmtDur > 0) durationSeconds = Math.floor(fmtDur);
-      }
+      probe = JSON.parse(probeOut);
     } catch (probeErr) {
-      logger.warn(`Failed to probe Pinterest video: ${probeErr.message}`);
+      if (signal?.aborted) throw new Error('DOWNLOAD_CANCELLED');
+      throw new Error(`Pinterest video is incomplete or invalid: ${probeErr.message}`);
     }
+
+    const videoStream = probe.streams?.[0];
+    if (!videoStream) {
+      throw new Error('Pinterest download did not contain a valid video stream');
+    }
+    width = videoStream.width || width;
+    height = videoStream.height || height;
+    const streamDuration = Number(videoStream.duration);
+    const formatDurationSeconds = Number(probe.format?.duration);
+    const actualDuration = Number.isFinite(streamDuration) && streamDuration > 0
+      ? streamDuration
+      : Number.isFinite(formatDurationSeconds) && formatDurationSeconds > 0
+        ? formatDurationSeconds
+        : 0;
+    this.assertCompleteVideoDuration(actualDuration, candidate.durationSec);
+    durationSeconds = actualDuration > 0
+      ? Math.floor(actualDuration)
+      : candidate.durationSec || 0;
 
     let thumbnailPath = null;
     const thumbUrl = candidate.thumbnail || metadata.coverThumb;

@@ -99,6 +99,7 @@ async function uploadVideoStaging(ctx, videoPath, opts) {
     try {
       const sent = await ctx.telegram.sendVideo(chatId, getFileForTelegram(videoPath), {
         ...opts,
+        supports_streaming: true,
         disable_notification: true
       });
       if (sent?.video?.file_id) {
@@ -531,7 +532,12 @@ async function processInlinePinterestDownload(ctx, resultId, inlineMessageId) {
       }).catch(() => {});
     }
 
-    result = await videoService.downloadPinterestPost(url);
+    try {
+      result = await videoService.downloadPinterestPost(url);
+    } catch (error) {
+      logger.warn(`Pinterest inline service failed, trying yt-dlp fallback: ${error.message}`);
+      result = await videoService.download(url);
+    }
     if (result?.shouldFallback) {
       result = await videoService.download(result.fallbackUrl || result.resolvedUrl || url);
     }
@@ -606,7 +612,10 @@ async function processInlinePinterestDownload(ctx, resultId, inlineMessageId) {
 
       if (firstVideo) {
         const staging = await uploadVideoStaging(ctx, firstVideo.path, {
-          ...(firstVideo.thumbnailPath ? { thumbnail: getFileForTelegram(firstVideo.thumbnailPath) } : {})
+          ...(firstVideo.thumbnailPath ? { thumbnail: getFileForTelegram(firstVideo.thumbnailPath) } : {}),
+          ...(firstVideo.width ? { width: firstVideo.width } : {}),
+          ...(firstVideo.height ? { height: firstVideo.height } : {}),
+          ...(firstVideo.duration ? { duration: firstVideo.duration } : {})
         });
         if (staging?.fileId && inlineMessageId) {
           await ctx.telegram.editMessageMedia(

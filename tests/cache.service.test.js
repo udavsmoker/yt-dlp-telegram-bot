@@ -120,6 +120,18 @@ describe('CacheService (SQLite & URL Normalization)', () => {
       assert.ok(entry.expires_at - beforeSet <= expected30DaysMs + 5000);
     });
 
+    it('should mark new audio entries with the current cache version by default', () => {
+      const url = 'https://open.spotify.com/track/testAudioVersion';
+      cache.set(url, {
+        fileId: 'tg_audio_file_id_versioned',
+        fileType: 'audio'
+      });
+
+      const entry = cache.get(url);
+      assert.ok(entry);
+      assert.equal(entry.captionInfo._audioFilenameVersion, 2);
+    });
+
     it('should manually delete cache record by URL', () => {
       const url = 'https://youtube.com/watch?v=to_delete';
       cache.set(url, { fileId: 'delete_me' });

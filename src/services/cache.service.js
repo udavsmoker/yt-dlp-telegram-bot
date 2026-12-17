@@ -265,6 +265,17 @@ class CacheService {
       const now = Date.now();
       const fileType = data.fileType || data.file_type || 'video';
       const ttl = (fileType === 'audio') ? this.audioTtlMs : this.ttlMs;
+      const providedCaptionInfo = data.captionInfo || data.caption_info;
+      const captionInfo = fileType === 'audio'
+        ? {
+            ...(providedCaptionInfo && typeof providedCaptionInfo === 'object' && !Array.isArray(providedCaptionInfo)
+              ? providedCaptionInfo
+              : {})
+          }
+        : providedCaptionInfo;
+      if (fileType === 'audio' && captionInfo._audioFilenameVersion == null) {
+        captionInfo._audioFilenameVersion = 2;
+      }
 
       this.stmtSet.run({
         url_hash: hash,
@@ -280,7 +291,7 @@ class CacheService {
         quality: data.quality || null,
         width: data.width || null,
         height: data.height || null,
-        caption_info: data.captionInfo || data.caption_info ? JSON.stringify(data.captionInfo || data.caption_info) : null,
+        caption_info: captionInfo ? JSON.stringify(captionInfo) : null,
         created_at: now,
         expires_at: now + ttl
       });

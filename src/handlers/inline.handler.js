@@ -416,9 +416,11 @@ async function processInlineVideoDownload(ctx, resultId, inlineMessageId, botUse
 
     const staging = await uploadVideoStaging(ctx, result.filePath, {
       ...(result.thumbnailPath ? { thumbnail: getFileForTelegram(result.thumbnailPath) } : {}),
-      ...(result.info?.width ? { width: result.info.width } : {}),
-      ...(result.info?.height ? { height: result.info.height } : {}),
-      ...(result.info?.duration ? { duration: result.info.duration } : {})
+      ...(result.width ? { width: result.width } : {}),
+      ...(result.height ? { height: result.height } : {}),
+      ...(Number.isFinite(result.duration) && result.duration > 0
+        ? { duration: Math.floor(result.duration) }
+        : {})
     });
 
     if (staging?.fileId && inlineMessageId) {
@@ -471,8 +473,11 @@ async function processInlineVideoDownload(ctx, resultId, inlineMessageId, botUse
         fileType: 'video',
         title: result.info?.title,
         author: result.info?.author || result.info?.uploader,
-        duration: String(result.info?.duration || 0),
-        fileSize: result.fileSize
+        duration: String(Number.isFinite(result.duration) ? Math.floor(result.duration) : 0),
+        fileSize: result.fileSize,
+        platform: result.info?.platform,
+        width: result.width,
+        height: result.height
       });
 
       logger.info(`Successfully delivered inline video to message ${inlineMessageId}`);

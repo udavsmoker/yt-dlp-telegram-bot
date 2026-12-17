@@ -1,9 +1,13 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 
 const inlineService = require('../src/services/inline.service');
 const cacheService = require('../src/services/cache.service');
-const { handleInlineQuery } = require('../src/handlers/inline.handler');
+const videoService = require('../src/services/video.service');
+const { handleInlineQuery, handleChosenInlineResult } = require('../src/handlers/inline.handler');
 
 describe('Inline Mode Service & Handlers', () => {
   beforeEach(() => {
@@ -236,6 +240,80 @@ describe('Inline Mode Service & Handlers', () => {
   });
 
   describe('Inline Handler Execution', () => {
+    it('should send inline Instagram video using probed dimensions and numeric duration', async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'inline-video-metadata-test-'));
+      const videoPath = path.join(tmpDir, 'reel.mp4');
+      await fs.writeFile(videoPath, Buffer.from('fake video'));
+
+      const originalDownload = videoService.download;
+      const originalCacheSet = cacheService.set;
+      const url = 'https://www.instagram.com/reel/test-reel-id/';
+      const token = inlineService.createShortLink(url);
+      let uploadOptions;
+      let cachedEntry;
+      let completeInlineEdit;
+      const inlineEdit = new Promise(resolve => {
+        completeInlineEdit = resolve;
+      });
+
+      videoService.download = async () => ({
+        filePath: videoPath,
+        width: 720,
+        height: 1280,
+        duration: 48.7,
+        fileSize: 1024,
+        info: {
+          title: 'Video by rclbeauty101',
+          author: 'Rachel Levin',
+          duration: '0:48',
+          platform: 'Instagram'
+        }
+      });
+      cacheService.set = (cacheUrl, data) => {
+        cachedEntry = { url: cacheUrl, ...data };
+        completeInlineEdit();
+      };
+
+      const mockCtx = {
+        chosenInlineResult: {
+          result_id: `ig_${token}`,
+          inline_message_id: `inline-instagram-${Date.now()}`
+        },
+        from: { id: 123 },
+        botInfo: { username: 'test_bot' },
+        telegram: {
+          editMessageReplyMarkup: async () => {},
+          sendVideo: async (_chatId, _video, options) => {
+            uploadOptions = options;
+            return { message_id: 1, video: { file_id: 'instagram-inline-video' } };
+          },
+          editMessageMedia: async () => {},
+          deleteMessage: async () => {}
+        }
+      };
+
+      try {
+        await handleChosenInlineResult(mockCtx);
+        const timeout = new Promise(resolve => {
+          const timer = setTimeout(() => resolve('timeout'), 1500);
+          timer.unref();
+        });
+        await Promise.race([inlineEdit, timeout]);
+
+        assert.equal(uploadOptions.width, 720);
+        assert.equal(uploadOptions.height, 1280);
+        assert.equal(uploadOptions.duration, 48);
+        assert.equal(uploadOptions.supports_streaming, true);
+        assert.equal(cachedEntry.width, 720);
+        assert.equal(cachedEntry.height, 1280);
+        assert.equal(cachedEntry.duration, '48');
+      } finally {
+        videoService.download = originalDownload;
+        cacheService.set = originalCacheSet;
+        await fs.rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it('should answer inline query with results and cache_time', async () => {
       let answeredResults = null;
       let answeredOptions = null;
